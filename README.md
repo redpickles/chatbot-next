@@ -72,3 +72,4 @@ npm start
 - `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test.
 - `components/Message.tsx` / `components/Markdown.tsx` — message bubbles; assistant replies rendered as sanitized markdown.
 - `lib/llm.ts` — shared types, localStorage keys, and `/v1` URL helpers.
+- `app/layout.tsx` — app shell: page metadata + Share Tech Mono logo font (self-hosted at build time via `next/font`; no Google Fonts at runtime).

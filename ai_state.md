@@ -27,6 +27,8 @@ Chatbot Next: a Next.js web UI that chats with any local OpenAI-compatible LLM s
 - Created `ai_state.md`; verified `npm run build` passes after the rename.
 - Fixed topbar/content overlap: `.body` in `app/globals.css` got `min-height: 0` (its auto min-size kept it at 100% viewport when message content was tall, so it started at top 0 and scrolled under the sticky topbar; descendants inherit the correct chain once `.body` shrinks). Verified in-browser at multiple scroll offsets + short container; build passes.
 - Hid the Next.js dev-tools badge: `devIndicators: false` added to `next.config.ts` (only ever shown by `next dev`; production never had it). Verified `data-nextjs-dev-tools-button` absent on the live dev page; build passes.
+- Top-bar wordmark now literal "CHATBOT_NEXT" (still shows model name when a chat+model is active) in `components/Chat.tsx`, styled with Share Tech Mono: classic `next/font/google` import in `app/layout.tsx` (`weight: "400"` string required by can's metadata), family referenced literally in `app/globals.css` `.topbar .title` — canonical serves `@font-face` "Share Tech Mono" + "Share Tech Mono Fallback", NOT a `--font-*` CSS var. Verified loaded + rendered on dev; build passes; font self-hosted (`/_next/static/media/*.woff2`). Logo later enlarged to 19px (+~25%).
+- Version tag in topbar: `const appVersion = "0.1.0.2"` in `components/Chat.tsx` rendered as `.topbar .version` span (muted 11px mono) after the wordmark; bump the constant on release. Verified live; build passes.
 
 ## Immediate Next Actions
 1. Feature work starts in `components/Chat.tsx` (sendMessage flow) or `app/api/chat/route.ts` (proxy/params like temperature, stop token).

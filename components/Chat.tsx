@@ -16,6 +16,9 @@ import {
   type Chat,
 } from "@/lib/llm";
 
+// App version shown in the top bar; bump on release.
+const appVersion = "0.1.0.2";
+
 export default function Chat() {
   const [baseUrl, setBaseUrl] = useState<string>(DEFAULT_BASE_URL);
   const [model, setModel] = useState<string | null>(null);
@@ -257,8 +260,9 @@ export default function Chat() {
           ☰
         </button>
         <span className="title">
-          {activeChat ? (model || "Chatbot Next") : "Chatbot Next"}
+          {activeChat ? (model || "CHATBOT_NEXT") : "CHATBOT_NEXT"}
         </span>
+        <span className="version">{appVersion}</span>
         <div className="spacer" />
         <button
           className="icon-btn"

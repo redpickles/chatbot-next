@@ -219,9 +219,21 @@ textarea {
   background: var(--panel-2);
 }
 
+/* Logo/wordmark in the top bar: Share Tech Mono is a 400-weight monospace,
+   so avoid synthetic bolding that a 600 weight would trigger. The canonical
+   font loader emits @font-face for "Share Tech Mono" + a metric fallback. */
 .topbar .title {
-  font-size: 15px;
-  font-weight: 600;
+  font-family: "Share Tech Mono", "Share Tech Mono Fallback", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 19px; /* 15px * 1.25 */
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+/* Version tag next to the wordmark. */
+.topbar .version {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .topbar .spacer {
