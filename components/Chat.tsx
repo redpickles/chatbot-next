@@ -5,6 +5,7 @@ import ChatList from "./ChatList";
 import SettingsModal from "./SettingsModal";
 import Message from "./Message";
 import ContextMenu from "./ContextMenu";
+import WindowPicker from "./WindowPicker";
 import {
   DEFAULT_BASE_URL,
   loadBaseUrl,
@@ -44,6 +45,17 @@ export default function Chat() {
   // clipboard action was blocked by the browser.
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; text: string } | null>(null);
   const [menuNote, setMenuNote] = useState<string | null>(null);
+  // Side (deep-dive) windows: chat ids for the two slots right of main —
+  // null = window empty. In-memory only: the dive chats save and list
+  // normally, but which side window they sat in resets on reload.
+  const [sideWindows, setSideWindows] = useState<(string | null)[]>([null, null]);
+  // Open deep-dive chooser (see WindowPicker + the keyboard listener below):
+  // the text to send, plus note = feedback shown after an unselectable key.
+  const [picker, setPicker] = useState<{ text: string; note: string | null } | null>(null);
+  // Chat currently streaming: decides which window's last bubble gets the
+  // waiting/"Thinking…" flags while the reply hasn't started (deep dives
+  // stream in a side window, not the main one).
+  const [streamingChatId, setStreamingChatId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -143,42 +155,13 @@ export default function Chat() {
     );
   }, [activeChatId]);
 
-  const sendMessage = useCallback(async () => {
-    const text = input.trim();
-    if (!text || isStreaming) return;
-
-    let chatId = activeChatId;
-    if (!chatId) {
-      const newChat: Chat = {
-        id: crypto.randomUUID(),
-        title: text.slice(0, 40),
-        messages: [],
-        createdAt: Date.now(),
-      };
-      setChats((prev) => [newChat, ...prev]);
-      setActiveChatId(newChat.id);
-      chatId = newChat.id;
-    }
-
-    const userMessage: MessageType = { role: "user", content: text };
-    const currentMessages = chats.find((c) => c.id === chatId)?.messages ?? [];
-    const upcomingMessages = [...currentMessages, userMessage];
-
-    // Record the user message (and set the title from the first message).
-    setChats((prev) =>
-      prev.map((c) =>
-        c.id === chatId
-          ? {
-              ...c,
-              messages: upcomingMessages,
-              title: c.messages.length === 0 ? text.slice(0, 40) : c.title,
-            }
-          : c,
-      ),
-    );
-
-    setInput("");
+  // Stream one assistant reply for `chatId`. `upcomingMessages` ends with the
+  // new user turn; the empty assistant placeholder is appended below and its
+  // content is replaced by the streamed deltas. Shared by the composer send
+  // (main window) and deep dives (side windows).
+  const runStream = useCallback(async (chatId: string, upcomingMessages: MessageType[]) => {
     setIsStreaming(true);
+    setStreamingChatId(chatId);
     setConnected(null);
     setThinking(false);
 
@@ -254,9 +237,48 @@ export default function Chat() {
     } finally {
       setThinking(false);
       setIsStreaming(false);
+      setStreamingChatId(null);
       inputRef.current?.focus();
     }
-  }, [input, isStreaming, chats, activeChatId, baseUrl, model]);
+  }, [baseUrl, model]);
+
+  const sendMessage = useCallback(async () => {
+    const text = input.trim();
+    if (!text || isStreaming || picker !== null) return;
+
+    let chatId = activeChatId;
+    if (!chatId) {
+      const newChat: Chat = {
+        id: crypto.randomUUID(),
+        title: text.slice(0, 40),
+        messages: [],
+        createdAt: Date.now(),
+      };
+      setChats((prev) => [newChat, ...prev]);
+      setActiveChatId(newChat.id);
+      chatId = newChat.id;
+    }
+
+    const userMessage: MessageType = { role: "user", content: text };
+    const currentMessages = chats.find((c) => c.id === chatId)?.messages ?? [];
+    const upcomingMessages = [...currentMessages, userMessage];
+
+    // Record the user message (and set the title from the first message).
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chatId
+          ? {
+              ...c,
+              messages: upcomingMessages,
+              title: c.messages.length === 0 ? text.slice(0, 40) : c.title,
+            }
+          : c,
+      ),
+    );
+
+    setInput("");
+    await runStream(chatId, upcomingMessages);
+  }, [input, isStreaming, picker, chats, activeChatId, baseUrl, model, runStream]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Keystrokes reach the textarea only when it already has focus, so a
@@ -374,6 +396,117 @@ export default function Chat() {
     inputRef.current?.focus();
   }, []);
 
+  // "Deep dive" from the right-click menu: stash the highlighted text and open
+  // the window chooser (WindowPicker overlay + the keyboard listener below).
+  const handleDeepDive = useCallback(() => {
+    if (!contextMenu) return;
+    const text = contextMenu.text.trim();
+    if (!text) {
+      setContextMenu(null);
+      return;
+    }
+    if (isStreaming) {
+      setMenuNote("A reply is still streaming — deep dive once it finishes.");
+      return;
+    }
+    setContextMenu(null);
+    setPicker({ text, note: null });
+  }, [contextMenu, isStreaming]);
+
+  // Fire the dive into side window slotIndex 0/1 (windows 2 and 3): a fresh
+  // chat carrying the current chat's messages as context, then asking the
+  // model to explore the chosen text in depth. An occupied slot is replaced —
+  // the replaced chat stays reachable from the sidebar.
+  const deepDiveToSlot = useCallback((slotIndex: number, text: string) => {
+    if (isStreaming) return;
+    const diveRequest: MessageType = {
+      role: "user",
+      content: `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat.`,
+    };
+    const context = activeChat?.messages ?? [];
+    const newChat: Chat = {
+      id: crypto.randomUUID(),
+      title: `Deep dive: ${text.slice(0, 40)}`,
+      // The dive request itself is a message so the side window shows what was
+      // asked, while the fetch additionally carries the current chat as
+      // context (see upcomingMessages below).
+      messages: [diveRequest],
+      createdAt: Date.now(),
+    };
+    setChats((prev) => [newChat, ...prev]);
+    setSideWindows((prev) => prev.map((id, i) => (i === slotIndex ? newChat.id : id)));
+    void runStream(newChat.id, [...context, diveRequest]);
+  }, [chats, activeChatId, isStreaming, runStream]);
+
+  // The chooser is picked by keyboard on the document, not the textarea:
+  // while the chooser is open the composer is disabled so keys never type.
+  useEffect(() => {
+    if (!picker) return;
+    const { text } = picker;
+    let handled = false;
+    const onKey = (e: KeyboardEvent) => {
+      // Key repeat fires several events before the state flush dismisses the
+      // chooser, and Alt+2/§ etc. must not pick — hence the guards.
+      if (handled || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Escape") {
+        setPicker(null);
+        return;
+      }
+      if (e.key === "1") {
+        setPicker((prev) =>
+          prev ? { ...prev, note: "1 is the current chat — it can't be replaced. Press 2 or 3, or Esc." } : null,
+        );
+        return;
+      }
+      const slot = e.key === "2" ? 0 : e.key === "3" ? 1 : -1;
+      if (slot < 0) return;
+      handled = true;
+      setPicker(null);
+      void deepDiveToSlot(slot, text);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [picker, deepDiveToSlot]);
+
+  // While the chooser is open the composer is disabled, so focus cannot stay
+  // (a disabled textarea refuses focus()). Re-focus once it closes — pick or
+  // Esc; effects run after the re-render flushed, so it is enabled by then.
+  useEffect(() => {
+    if (!picker) inputRef.current?.focus();
+  }, [picker]);
+
+  // Side windows keep scrolled to their newest message like main does with
+  // messagesEndRef — their .messages' last child is a scroll marker div.
+  useEffect(() => {
+    for (let slot = 0; slot < 2; slot++) {
+      const container = document.querySelector(`.windows [data-slot="${slot + 2}"] .messages`);
+      container?.lastElementChild?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [chats]);
+
+  // A side window for one slot: always rendered so each slot keeps its exact
+  // third of .windows (the chooser's 1/2/3 line up with the slots), showing
+  // the slot's chat messages — nothing visible when the slot is empty.
+  const sideWindow = (chatId: string | null, slot: number) => {
+    const msgs = chatId ? (chats.find((c) => c.id === chatId)?.messages ?? []) : [];
+    return (
+      <div className="main" data-slot={`${slot + 2}`} key={slot}>
+        <div className="messages">
+          {msgs.map((m, i) => (
+            <Message
+              key={i}
+              message={m}
+              waiting={isStreaming && streamingChatId === chatId && i === msgs.length - 1}
+              thinking={isStreaming && thinking && streamingChatId === chatId && i === msgs.length - 1}
+            />
+          ))}
+          {/* Scroll marker, like messagesEndRef in the main window. */}
+          <div />
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="app">
       {/* Full-width top bar, above everything. */}
@@ -435,8 +568,8 @@ export default function Chat() {
                   <Message
                     key={i}
                     message={m}
-                    waiting={isStreaming && i === messages.length - 1}
-                    thinking={isStreaming && thinking && i === messages.length - 1}
+                    waiting={isStreaming && streamingChatId === activeChatId && i === messages.length - 1}
+                    thinking={isStreaming && thinking && streamingChatId === activeChatId && i === messages.length - 1}
                   />
                 ))}
                 <div ref={messagesEndRef} />
@@ -452,12 +585,12 @@ export default function Chat() {
                   value={input}
                   onChange={autoResize}
                   onKeyDown={handleKeyDown}
-                  disabled={isStreaming}
+                  disabled={isStreaming || picker !== null}
                 />
                 <button
                   className="send-btn"
                   onClick={sendMessage}
-                  disabled={isStreaming || !input.trim()}
+                  disabled={isStreaming || picker !== null || !input.trim()}
                   aria-label="Send"
                 >
                   ➤
@@ -468,6 +601,14 @@ export default function Chat() {
               </div>
             </div>
           </div>
+
+          {/* Side (deep-dive) windows: always rendered so each slot keeps its
+              exact third of .windows; empty slots show nothing. */}
+          {sideWindows.map((chatId, slot) => sideWindow(chatId, slot))}
+
+          {/* Deep-dive chooser: numbers 1/2/3 over the thirds plus the pick
+              instruction, while the user has neither chosen nor Esc-cancelled. */}
+          <WindowPicker picker={picker} />
         </div>
       </div>
 
@@ -491,6 +632,7 @@ export default function Chat() {
         note={menuNote}
         onCopy={handleCopy}
         onPaste={handlePaste}
+        onDeepDive={handleDeepDive}
         onDismiss={handleMenuDismiss}
       />
     </div>

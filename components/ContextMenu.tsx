@@ -9,10 +9,12 @@ interface Props {
   note: string | null;
   onCopy: () => void;
   onPaste: () => void;
+  /* Deep dive: stashes the menu's text and opens the window chooser. */
+  onDeepDive: () => void;
   onDismiss: () => void;
 }
 
-export default function ContextMenu({ menu, note, onCopy, onPaste, onDismiss }: Props) {
+export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, onDismiss }: Props) {
   // Closed: render nothing at all, so right-clicks still reach .main.
   if (!menu) return null;
 
@@ -34,7 +36,7 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDismiss }: 
         className="context-menu"
         style={{
           left: `clamp(8px, ${x + 10}px, calc(100vw - 208px))`,
-          top: `clamp(8px, ${y + 10}px, calc(100vh - 124px))`,
+          top: `clamp(8px, ${y + 10}px, calc(100vh - 170px))`,
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -43,6 +45,9 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDismiss }: 
         </button>
         <button className="context-item" onClick={onPaste} aria-label="Paste clipboard into the message box">
           Paste
+        </button>
+        <button className="context-item" onClick={onDeepDive} aria-label="Deep dive: explore this highlighted text in another chat window">
+          Deep dive
         </button>
         {note ? <p className="context-note">{note}</p> : null}
       </div>

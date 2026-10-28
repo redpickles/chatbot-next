@@ -14,7 +14,8 @@ browser CORS issues.
 - Multiple conversations, also saved in your browser (nothing stored on a server)
 - Server-side proxy to avoid CORS on local servers
 - Assistant replies rendered as sanitized markdown (GitHub-flavored)
-- Right-click in a chat window opens an app context menu (Copy / Paste)
+- Right-click in a chat window opens an app context menu (Copy / Paste / Deep dive)
+- Deep dive: right-click with some text highlighted, choose "Deep dive", then press 2 or 3 on the keyboard to pick a chat window — the numbers 1/2/3 overlay every window third while you choose (Esc cancels). The dive opens in a fresh chat window (up to three, each 1/3 of the row) that carries the current chat as context and asks the model to explore the chosen text in depth; the main window can't be replaced, occupied side windows are replaced with fresh ones
 
 ## Requirements
 
@@ -82,6 +83,7 @@ npm start
 - `components/Chat.tsx` — the chat UI, conversation management, and streaming logic (client-side).
 - `components/ChatList.tsx` — sidebar: new/select/delete chats.
 - `components/ContextMenu.tsx` — right-click menu over the chat window: Copy puts the **highlighted (selected) text** (or the whole bubble if nothing is selected) onto the clipboard; Paste appends the clipboard to the message box. Menu clicks never flicker the composer's accent border.
+- `components/WindowPicker.tsx` — deep-dive chooser overlay: big 1/2/3 watermarks over each window third plus a line prompting you to press 2 or 3 on the keyboard (Esc cancels); Chat.tsx streams the dive — the current chat's messages plus a request to explore the chosen text in depth — into a fresh chat in the chosen side window.
 - `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test.
 - `components/Message.tsx` / `components/Markdown.tsx` — message bubbles (with the waiting/"Thinking…" indicator while a reply hasn't started); assistant replies rendered as sanitized markdown.
 - `lib/llm.ts` — shared types, localStorage keys, and `/v1` URL helpers.
