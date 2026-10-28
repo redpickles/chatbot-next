@@ -290,6 +290,12 @@ textarea {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Flex item of the .msg row: without this its automatic min-size keeps
+     it as wide as its longest unbreakable line (a <pre> code block), which
+     pushes the bubble past the chat window and grows a horizontal scroll
+     bar. With min-width: 0 it fits the window and code blocks scroll
+     sideways inside their own box instead. */
+  min-width: 0;
 }
 
 /* Assistant replies render markdown, so let it flow normally instead of pre-wrap. */
