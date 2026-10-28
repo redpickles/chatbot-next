@@ -13,6 +13,7 @@ browser CORS issues.
 - Multiple conversations, also saved in your browser (nothing stored on a server)
 - Server-side proxy to avoid CORS on local servers
 - Assistant replies rendered as sanitized markdown (GitHub-flavored)
+- Right-click in a chat window opens an app context menu (Copy / Paste)
 
 ## Requirements
 
@@ -61,6 +62,10 @@ npm run build
 npm start
 ```
 
+> **Note:** `next build` rewrites `.next`, which `next dev` (e.g. your `launch.bat`
+> server) also reads — rebuilding while a dev server is running can break its
+> pages until it recompiles. If that happens, restart the dev server.
+
 ## How it works
 
 - `app/api/chat/route.ts` — forwards your messages to the local LLM with
@@ -69,6 +74,7 @@ npm start
 - `app/api/models/route.ts` — lists available models from `/v1/models`.
 - `components/Chat.tsx` — the chat UI, conversation management, and streaming logic (client-side).
 - `components/ChatList.tsx` — sidebar: new/select/delete chats.
+- `components/ContextMenu.tsx` — right-click menu over the chat window: Copy puts the **highlighted (selected) text** (or the whole bubble if nothing is selected) onto the clipboard; Paste appends the clipboard to the message box. Menu clicks never flicker the composer's accent border.
 - `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test.
 - `components/Message.tsx` / `components/Markdown.tsx` — message bubbles; assistant replies rendered as sanitized markdown.
 - `lib/llm.ts` — shared types, localStorage keys, and `/v1` URL helpers.

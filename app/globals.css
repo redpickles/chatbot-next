@@ -454,7 +454,12 @@ textarea {
   outline: none;
 }
 
-.composer textarea:focus {
+/* Accent border is class-driven, NOT :focus-driven: every right-click menu
+   click moves DOM focus off the composer (React 19 unfocuses clicked
+   buttons), so a :focus border would blink mid-menu. The .focused class is
+   set on keystroke — the textarea only sees keystrokes when it already has
+   focus — which is the app's own "user is composing" signal. */
+.composer textarea.focused {
   border-color: var(--accent);
 }
 
@@ -639,4 +644,43 @@ textarea {
 
 .status.err {
   color: var(--danger);
+}
+
+/* Right-click menu (the chat window has its own, so the browser's is suppressed). */
+.context-overlay {
+  /* Invisible full-viewport layer: clicks outside the menu dismiss it. */
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.context-menu {
+  position: fixed;
+  width: 200px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.context-item {
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.context-item:hover {
+  background: var(--panel-2);
+}
+
+.context-note {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0;
 }

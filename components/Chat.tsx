@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ChatList from "./ChatList";
 import SettingsModal from "./SettingsModal";
 import Message from "./Message";
+import ContextMenu from "./ContextMenu";
 import {
   DEFAULT_BASE_URL,
   loadBaseUrl,
@@ -26,11 +27,16 @@ export default function Chat() {
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  const [composerFocused, setComposerFocused] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [connected, setConnected] = useState<"ok" | "err" | null>(null);
   const [testing, setTesting] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Right-click menu over the chat window (null = closed) and the reason a
+  // clipboard action was blocked by the browser.
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [menuNote, setMenuNote] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -235,18 +241,120 @@ export default function Chat() {
   }, [input, isStreaming, chats, activeChatId, baseUrl, model]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Keystrokes reach the textarea only when it already has focus, so a
+    // keydown is the app's own "user is composing" signal — that drives the
+    // accent border via a class (see globals.css). DOM :focus churns while
+    // the right-click menu is used, so it can't drive the border.
+    setComposerFocused(true);
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
     }
   };
 
-  const autoResize = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const el = e.target;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-    setInput(el.value);
+  // Fit the composer box exactly to its current text. A textarea's intrinsic
+  // box is the UA 2-row minimum, which shows a phantom blank line under a
+  // single line of text; pinning to 0px first makes scrollHeight measure the
+  // CONTENT (padding + lines), independent of the previous box. +2 adds the
+  // borders since the stylesheet uses border-box.
+  const resizeComposer = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 22), 200) + 2}px`;
   };
+
+  // Re-fit the composer box after its text changes (Paste sets the value
+  // without a user `change` event). Effects run after React has flushed the
+  // new textarea content, so scrollHeight measurements here are accurate.
+  useEffect(() => {
+    resizeComposer(inputRef.current);
+  }, [input]);
+
+  const autoResize = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    resizeComposer(e.target);
+    setInput(e.target.value);
+  };
+
+  // Right-click menu for the chat window. The browser's own menu is suppressed
+  // because this app has its own (Copy / Paste).
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    // Copy is based on the highlighted (selected) text: if the user drag-selected
+    // part of a message, that selection is what Copy should put on the clipboard.
+    // With no selection, fall back to the whole bubble under the cursor.
+    const selected = document.getSelection()?.toString() ?? "";
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      text: selected !== "" ? selected : (bubbleAt(e.clientX, e.clientY)?.innerText ?? ""),
+    });
+    setMenuNote(null);
+  };
+
+  // The bubble the right-click landed on, or the last one when it landed on
+  // padding or a gap. Copy puts that text on the clipboard.
+  const bubbleAt = (x: number, y: number) => {
+    const bubbles = document.querySelectorAll(".bubble");
+    let last: HTMLElement | null = null;
+    for (let i = 0; i < bubbles.length; i++) {
+      const bubble = bubbles[i] as HTMLElement;
+      last = bubble;
+      const box = bubble.getBoundingClientRect();
+      if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return bubble;
+    }
+    return last;
+  };
+
+  // Both clipboard handlers stay synchronous on the click: the Clipboard API
+  // needs the transient user activation that the click carries, and React 19
+  // defers async event handlers to a later task (which drops that activation).
+  const handleCopy = useCallback(() => {
+    if (!contextMenu) return;
+    const text = contextMenu.text.trim();
+    if (!text) {
+      setContextMenu(null);
+      return;
+    }
+    navigator.clipboard
+      .writeText(text)
+      // Clicking a menu button blurs the composer's DOM focus (React 19
+      // unfocuses clicked buttons), so restore it for the typing flow.
+      // Invisible: the accent border is class-driven, not :focus-driven.
+      .then(() => {
+        inputRef.current?.focus();
+        setContextMenu(null);
+      })
+      .catch(() => setMenuNote("The browser refused the clipboard write — select the text and use Ctrl+C."));
+  }, [contextMenu]);
+
+  const handlePaste = useCallback(() => {
+    if (!contextMenu) return;
+    if (isStreaming) {
+      setMenuNote("A reply is still streaming — paste once it finishes.");
+      return;
+    }
+    navigator.clipboard
+      .readText()
+      .then((clip) => {
+        const text = clip.trim();
+        setContextMenu(null);
+        if (!text) return;
+        // Append like Ctrl+V at the caret: never invent a separator newline.
+        setInput((inputRef.current?.value ?? "") + text);
+        // The Paste button click moved DOM focus off the composer (React 19
+        // unfocuses clicked buttons). Restore focus so the typing flow keeps
+        // working; the border stays put because it is class-driven.
+        inputRef.current?.focus();
+      })
+      .catch(() => setMenuNote("This page cannot read the clipboard — press Ctrl+V in the box instead."));
+  }, [contextMenu, isStreaming]);
+
+  const handleMenuDismiss = useCallback(() => {
+    setContextMenu(null);
+    setMenuNote(null);
+    // The dismissing click also blurs the composer's DOM focus — restore it.
+    inputRef.current?.focus();
+  }, []);
 
   return (
     <div className="app">
@@ -286,7 +394,10 @@ export default function Chat() {
 
         {/* Holds chat windows side by side; each .main is 1/3 of this container. */}
         <div className="windows">
-          <div className="main">
+          <div
+            className="main"
+            onContextMenu={handleContextMenu}
+          >
             {messages.length === 0 ? (
               <div className="empty">
                 <div>
@@ -313,6 +424,7 @@ export default function Chat() {
               <div className="composer-inner">
                 <textarea
                   ref={inputRef}
+                  className={composerFocused ? "focused" : undefined}
                   placeholder="Send a message… (Enter to send, Shift+Enter for newline)"
                   value={input}
                   onChange={autoResize}
@@ -348,6 +460,15 @@ export default function Chat() {
         onTest={handleTest}
         testing={testing}
         onClearChat={handleClearChat}
+      />
+
+      {/* Right-click menu: an overlay that only exists while one is open. */}
+      <ContextMenu
+        menu={contextMenu}
+        note={menuNote}
+        onCopy={handleCopy}
+        onPaste={handlePaste}
+        onDismiss={handleMenuDismiss}
       />
     </div>
   );
