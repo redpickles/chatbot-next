@@ -1,37 +1,38 @@
 # AI Project State
 
 ## Project Overview
-Chatbot Next: a Next.js web UI that chats with any local OpenAI-compatible LLM server (Ollama, LM Studio, vLLM, llama.cpp). Users set a base URL + model in the browser; responses stream token-by-token. Runs on port 3001 (`npm run dev`, `launch.bat` on Windows auto-opens the browser).
+Chatbot Next: a Next.js web UI that chats with any local OpenAI-compatible LLM server (Ollama, LM Studio, vLLM, llama.cpp). Users set base URL + model in the browser; responses stream token-by-token. Runs on port 3001 (`npm run dev`; `launch.bat` on Windows).
 
 ## Stack & Architecture
-- Next.js 15.5 "canonical" app template (not classic `app/` routes): `app/` = entrypoints, `components/` = UI pieces, `lib/` = shared code. Cross-dir imports use `@/lib/llm` style; components import siblings as `import X from "./X"`. `"use client"` marks browser components.
-- Data flow: `components/Chat.tsx` (main stateful UI) → `fetch /api/chat` (server-side proxy `app/api/chat/route.ts`) → upstream `{base}/v1/chat/completions` with `stream:true`; route parses upstream SSE and pipes plain-text deltas back; client reads them with `res.body.getReader()` and updates the last assistant message in state.
-- `app/api/models/route.ts` lists models via `/v1/models`, returns `{models: string[]}` (empty array on any failure, never throws).
-- `lib/llm.ts`: `Message`/`Chat` types, localStorage helpers, `chatUrl`/`modelsUrl` helpers.
+- Next.js 15.5 "canonical" template: `app/` = entrypoints, `components/` = UI pieces, `lib/` = shared code. Cross-dir imports `@/lib/llm`; components import siblings as `import X from "./X"`; `"use client"` marks browser components.
+- Data flow: `components/Chat.tsx` (main stateful UI) → `fetch /api/chat` (server-side proxy `app/api/chat/route.ts`) → upstream `{base}/v1/chat/completions` with `stream:true`; route parses upstream SSE and pipes plain-text deltas back; client reads them with `res.body.getReader()` and updates the last assistant message. `app/api/models/route.ts` lists models (never throws). `lib/llm.ts`: `Message`/`Chat` types, localStorage helpers, `chatUrl`/`modelsUrl`.
 
 ## Status & Constraints
-- Working & build-verified; live-LLM runtime not re-verified this session.
-- No tests, no git repo, no auth/API-key support, no cancellation of in-flight streams.
+- Feature-complete & build-verified; thinking-indicator verified in-browser against the mock SSE server. No tests, no auth/API-key, no cancellation of in-flight streams.
+- Port 3001 currently has NO server running (test instance was killed) — user must double-click `launch.bat` to start.
 
 ## Decisions & Gotchas
-- All state (base URL, model, chat list) lives in browser localStorage: keys `chatbox.base_url`/`chatbox.model`/`chatbox.chats` (legacy `chatbox.` keys kept — renaming would wipe user settings). `lib/llm.ts` guards `window` so it stays server-inert.
-- `chatUrl`/`modelsUrl` accept base URLs with or without a trailing `/v1`; never append `/v1` twice.
-- The `system` role doubles as the error-message channel: on fetch failure the empty assistant placeholder becomes a `{role:"system"}` error; `Message.tsx` styles system messages as errors ("sys"). Only assistant content is rendered as sanitized markdown (`Markdown.tsx`, rehype-sanitize/remark-gfm).
-- One chat auto-created per first message; title = first user message truncated to 40 chars. `handleClearChat` empties messages but keeps the chat entry.
-- Chat.tsx persists via `useEffect` (`saveChats` fires on every `chats` change incl. streaming chunks).
-- React 19 + Next 15.5 works here because the canonical template doesn't pin `next/react`.
+- All state in localStorage keys `chatbox.base_url`/`chatbox.model`/`chatbox.chats` (legacy `chatbox.` prefix kept — renaming wipes user settings). `lib/llm.ts` guards `window` to stay server-inert.
+- `chatUrl`/`modelsUrl` accept bases with/without trailing `/v1`; never append `/v1` twice.
+- The `system` role doubles as the error-message channel: on fetch failure the empty assistant placeholder becomes `{role:"system"}` styled "sys". Only assistant content is sanitized markdown (`Markdown.tsx`, rehype-sanitize/remark-gfm). One chat auto-created per first message; title = first user message ≤ 40 chars.
+- Thinking-indicator protocol: route forwards upstream `reasoning`/`reasoning_content` deltas as one NUL byte each (`thinkingMarker`); Chat.tsx strips NULs from content and sets `thinking` state while visible text is empty; Chat.tsx passes `waiting`/`thinking` props to the last bubble; Message.tsx renders the indicator ONLY when `waiting && isAssistant && content === ""` — otherwise the indicator covers already-streamed partial text (this was the bug). CSS in `app/globals.css`: `.waiting` clips "..." one 1ch dot at a time (`steps(1,end)` width keyframes, monospace), `.thinking` pulses opacity, `prefers-reduced-motion` static fallback. `.msg .bubble` uses `overflow-wrap: anywhere` — `.waiting` MUST set `white-space: nowrap` + `overflow-wrap: normal`, else the dots break one-per-line (vertically stacked) inside the 1ch clip. Next/postcss chokes on `//` comments in globals.css — use `/* */`.
+- `launch.bat` (rewritten): server runs in the launcher window itself (close window / Ctrl+C = stop server); port guard `netstat -ano | findstr ":3001 " | findstr LISTENING` prints the holding PID + pause + exit; browser opened ~10s after start via `start /min cmd /c "timeout /t 10 /nobreak >nul & explorer URL"` helper. OLD pattern was `start "title" cmd /c "npm run dev"` — on Win10/11 `start` makes a MINIMIZED window, and a re-run silently died EADDRINUSE, so servers lingered invisibly and windows "disappeared".
+- `npm run build` rewrites `.next` shared with a live `next dev` server → that server 500s and CSS/chunks 404 (unstyled page) until restarted. `next build` has no output-dir option in Next 15. Kill stale :3001 servers via taskkill + recent-start-time cmd lookup (`Get-Process` here lacks ParentProcessId; `[pscustom_object]` unsupported on this PS).
+- Right-click menu (`ContextMenu.tsx`, in HEAD): overlay z-60 above modal z-50, clamp()-positioned; Copy = selection else bubble fallback; composer accent border is class `.focused` set on `onKeyDown` (not `:focus` — React 19 unfocuses clicked buttons); composer box re-fit in `useEffect` keyed on `input` (click-handler measurement reads pre-render box).
+- In-app browser harness: Clipboard API permission-denied; real drag-selection unsimulatable; patch page globals to test dependent paths. `browser.press` key events may silently never reach React 19 delegated handlers (probe with a raw DOM listener), and React 19 ignores script-`dispatchEvent`ed events too — to test visual/state code, inject DOM nodes with the exact app classes (e.g. `.msg.assistant .bubble.markdown > span.waiting`) and measure, instead of forcing a live stream.
+- Wordmark Share Tech Mono via `next/font/google` in `app/layout.tsx` — `weight: "400"` must be a **string**. Version tag `appVersion` in Chat.tsx → topbar span; `package.json` stays semver `0.1.0`.
+
+## Environment Notes
+- localhost:11434 is currently a **mock replay** SSE server (canned `reasoning` deltas then "Hello world!") — verify via `/v1/models` before live-LLM testing (real Ollama returns list JSON).
 
 ## Latest Session Delta
-- Renamed "Chatbox Next" → "Chatbot Next" / `chatbot-next` across package/lockfile/layout/Chat/launch.bat/README + folder `D:\Han\Apps\Chat\chatbot-next`. Build passes.
-- Topbar/content overlap: `min-height: 0` on `.body` in `app/globals.css` (auto min-size pinned it full-height under the sticky topbar). Verified in-browser at multiple scroll offsets; build passes.
-- Dev badge hidden: `devIndicators: false` in `next.config.ts` (only `next dev` ever showed it); verified `data-nextjs-dev-tools-button` absent. Build passes.
-- Wordmark Share Tech Mono: classic `next/font/google` import in `app/layout.tsx` (`weight: "400"` **string** required); CSS `.topbar .title` uses literal families "Share Tech Mono" + "Share Tech Mono Fallback"; 19px (+~25%), weight 400, `letter-spacing: 0.04em`; woff2 self-hosted; verified via `document.fonts.check`.
-- Version tag `const appVersion = "0.1.0.2"` in `components/Chat.tsx` → `.topbar .version` span (11px muted mono); `package.json` stays `0.1.0` (4-segment isn't valid npm semver). Verified live; build passes.
-- Right-click menu: `ContextMenu.tsx` fixed full-viewport `.context-overlay` (z-index 60, above modal's 50) + `.context-menu` box (Copy/Paste) clamp()-positioned from the right-click point; Chat.tsx `contextMenu` state `{x,y,text}` + `onContextMenu` on `.main` (`preventDefault()` kills native menu). Copy text is **selection-based**: `document.getSelection()?.toString()` if the user drag-selected, else `bubbleAt(x,y)` (last-bubble fallback); writes `text.trim()` — clipboard never has a trailing newline. Paste appends clipboard → composer textarea (clipboard trimmed, appended with no invented separator — like Ctrl+V at the caret). Composer accent border = class `.focused` (textarea `className`, set on `onKeyDown` — keystrokes imply DOM focus) replaces the `:focus` rule: React 19 unfocuses clicked buttons, so menu clicks blur the composer; Paste/Copy/dismiss re-`focus()` it invisibly (typing stays alive; no flicker). Composer box re-fits after paste: `resizeComposer` pins height 0px then measures `scrollHeight` (+2 border-box) from a `useEffect` keyed on `input` (effects run post-render; click-handler measurement reads the pre-render box) — else a textarea's UA 2-row min shows a phantom blank line under one line. Clipboard failures show `.context-note`, keep menu open; click-outside-menu or second right-click dismisses. Verified in-app: open/close/dismiss/reopen, no menu outside `.main`, selection Copy (bubble fallback), box fit 45px/87px, border stayed neutral (never-typed user) and stayed accent (typing user) across menu flows.
-- Gotcha (in-app browser testing): real drag-selection over bubbles is impossible (a11y snapshot hides `.messages`; cross-world `evaluate` `Range`s collapse to empty `#document`). Verify selection code by patching `document.getSelection` from the page — page-global patches affect app handlers; harness Clipboard API is permission-denied too.
-- Gotcha: `npm run build` rewrites `.next` shared with the user's live `next dev` (3001) → that server 500s `GET /` ("Cannot find module './NNN.js'", undefined 'call' TypeError); only a source edit forces recompile, else restart it. `next build` has no output-dir option in Next 15; my test dev servers used separate ports, killed after.
+- Implemented waiting/"Thinking…" indicator (UNCOMMITTED: `app/api/chat/route.ts`, `components/Chat.tsx`, `components/Message.tsx`, `app/globals.css`); fixed indicator hiding streamed partial text; verified in-app-browser (… → Thinking… → incremental text, no NUL in saved content) and build passes.
+- Diagnosed "window disappears / page loads but no CSS": old minimized `start cmd /c` server (PID 11128) lingered after 13:12; test build rewrote `.next` → its CSS 404'd; re-running launch.bat died silently EADDRINUSE.
+- Killed PID 11128; rewrote `launch.bat` (server-in-launcher-window + port guard + browser helper); verified fresh run serves root/css/main-app all 200; then killed the test server too — nothing runs on :3001 now.
+- README + ai_state updated for both features.
+- Fixed waiting-dots multi-line bug: `overflow-wrap: anywhere` on `.msg .bubble` let the dots stack vertically inside the 1ch clip; added `white-space: nowrap` + `overflow-wrap: normal` to `.waiting` (measured in-browser: fixed bubble 28.5px = 1 line vs control 85.5px = 3 lines). Note: had to use `/* */` comment — `//` broke Next/postcss. Verified via test dev server on :3002, then killed it.
 
 ## Immediate Next Actions
-1. Feature work starts in `components/Chat.tsx` (sendMessage flow) or `app/api/chat/route.ts` (temperature/stop params).
-2. To test live: `npm run dev` (port 3001) + Ollama at `http://localhost:11434`; check `Test connection`.
-3. Possible easy wins: stream cancellation button, chat rename, delete-all — none started.
+1. User: double-click `launch.bat` (port free) — the launcher window IS the server console; closing it stops the server.
+2. Commit the thinking-indicator feature (consider `appVersion` bump in Chat.tsx); left uncommitted for review.
+3. Easy wins, none started: stream cancellation, chat rename, delete-all.

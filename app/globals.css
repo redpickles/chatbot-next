@@ -308,6 +308,55 @@ textarea {
   color: #ffbcbc;
 }
 
+/* While a reply has no text yet its bubble shows a waiting indicator:
+   reasoning models pulse "Thinking...", everything else counts dots up to
+   "..." and loops. The dots are clipped one at a time in a monospace font,
+   so each step is exactly one dot wide. */
+.msg.assistant .bubble .waiting {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.15em;
+  display: inline-block;
+  overflow: hidden;
+  /* Bubbles use overflow-wrap: anywhere, which would break the dots one per
+     line inside the 1ch clip; keep them one unbreakable line instead. */
+  white-space: nowrap;
+  overflow-wrap: normal;
+  width: 1ch;
+  animation: waiting 1.5s steps(1, end) infinite;
+}
+
+@keyframes waiting {
+  0%, 32% { width: 1ch; }
+  33%, 65% { width: 2ch; }
+  66%, 100% { width: 3ch; }
+}
+
+.msg.assistant .bubble .thinking {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  letter-spacing: 0.04em;
+  animation: thinking 1.8s ease-in-out infinite;
+}
+
+@keyframes thinking {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 1; }
+}
+
+@media prefers-reduced-motion {
+  .msg.assistant .bubble .waiting {
+    animation: none;
+    width: 3ch;
+  }
+
+  .msg.assistant .bubble .thinking {
+    animation: none;
+    opacity: 1;
+  }
+}
+
 /* Markdown rendering — contained so it can't break the layout. */
 .markdown p {
   margin: 0 0 10px;

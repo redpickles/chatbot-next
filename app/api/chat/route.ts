@@ -14,6 +14,11 @@ interface ChatRequest {
 }
 
 // Parse an OpenAI-style SSE stream and yield only the text content deltas.
+// Reasoning deltas (Ollama's `reasoning`, DeepSeek/OpenRouter's
+// `reasoning_content`) carry no visible text: they are forwarded as a single
+// NUL byte so the client can show "Thinking..." while it waits.
+const thinkingMarker = "\u0000";
+
 async function* streamContent(
   body: ReadableStream<Uint8Array> | null,
 ): AsyncGenerator<string> {
@@ -37,10 +42,15 @@ async function* streamContent(
       if (data === "[DONE]") return;
       try {
         const json = JSON.parse(data) as {
-          choices?: { delta?: { content?: string } }[];
+          choices?: {
+            delta?: { content?: string; reasoning?: string; reasoning_content?: string };
+          }[];
         };
-        const content = json.choices?.[0]?.delta?.content;
-        if (content) yield content;
+        const delta = json.choices?.[0]?.delta;
+        if (!delta) continue;
+        const reasoning = delta.reasoning || delta.reasoning_content;
+        if (reasoning) yield thinkingMarker;
+        if (delta.content) yield delta.content;
       } catch {
         // Ignore non-JSON or partial lines.
       }

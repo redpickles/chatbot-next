@@ -7,6 +7,7 @@ browser CORS issues.
 ## Features
 
 - Streaming chat responses (token by token)
+- Waiting indicator in a not-yet-started reply: animated `…`, or a pulsing "Thinking…" when your server streams reasoning deltas
 - Configurable base URL — works with Ollama, LM Studio, vLLM, llama.cpp, etc.
 - Automatic model listing from your server
 - Base URL & model saved in your browser (localStorage)
@@ -39,8 +40,13 @@ The app runs on <http://localhost:3001>.
 
 ### One-click launch (Windows)
 
-Double-click `launch.bat`. It starts the dev server and opens
-<http://localhost:3001> in your browser automatically.
+Double-click `launch.bat`. The dev server runs **in that window** — it is the
+server console: keep it open while you use the app, and to stop the server
+close the window (or press Ctrl+C in it). About 10 seconds after the
+double-click the browser opens <http://localhost:3001> automatically; refresh
+it if the page errors before the server is ready. If an older Chatbot Next
+server still holds port 3001, the window prints its PID and asks you to stop
+it first.
 
 ## Using it
 
@@ -70,12 +76,13 @@ npm start
 
 - `app/api/chat/route.ts` — forwards your messages to the local LLM with
   `stream: true`, parses the SSE stream, and pipes the text deltas back to the
-  browser.
+  browser. Reasoning deltas (`reasoning` / `reasoning_content` from thinking
+  models) never show as text: they become the bubble's "Thinking…" indicator.
 - `app/api/models/route.ts` — lists available models from `/v1/models`.
 - `components/Chat.tsx` — the chat UI, conversation management, and streaming logic (client-side).
 - `components/ChatList.tsx` — sidebar: new/select/delete chats.
 - `components/ContextMenu.tsx` — right-click menu over the chat window: Copy puts the **highlighted (selected) text** (or the whole bubble if nothing is selected) onto the clipboard; Paste appends the clipboard to the message box. Menu clicks never flicker the composer's accent border.
 - `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test.
-- `components/Message.tsx` / `components/Markdown.tsx` — message bubbles; assistant replies rendered as sanitized markdown.
+- `components/Message.tsx` / `components/Markdown.tsx` — message bubbles (with the waiting/"Thinking…" indicator while a reply hasn't started); assistant replies rendered as sanitized markdown.
 - `lib/llm.ts` — shared types, localStorage keys, and `/v1` URL helpers.
 - `app/layout.tsx` — app shell: page metadata + Share Tech Mono logo font (self-hosted at build time via `next/font`; no Google Fonts at runtime).

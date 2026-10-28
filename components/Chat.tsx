@@ -20,6 +20,10 @@ import {
 // App version shown in the top bar; bump on release.
 const appVersion = "0.1.0.2";
 
+// The proxy marks reasoning deltas with this NUL byte (see app/api/chat); it
+// is never part of model text, so it only drives the waiting indicator.
+const thinkingMarker = "\u0000";
+
 export default function Chat() {
   const [baseUrl, setBaseUrl] = useState<string>(DEFAULT_BASE_URL);
   const [model, setModel] = useState<string | null>(null);
@@ -29,6 +33,9 @@ export default function Chat() {
   const [input, setInput] = useState("");
   const [composerFocused, setComposerFocused] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  // Whether the model is currently streaming reasoning deltas: that's what
+  // makes the waiting reply bubble show "Thinking..." instead of dots.
+  const [thinking, setThinking] = useState(false);
   const [connected, setConnected] = useState<"ok" | "err" | null>(null);
   const [testing, setTesting] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -173,8 +180,10 @@ export default function Chat() {
     setInput("");
     setIsStreaming(true);
     setConnected(null);
+    setThinking(false);
 
-    // Placeholder for the streaming assistant reply.
+    // Placeholder for the streaming assistant reply: while its content is still
+    // empty, Message renders the waiting indicator inside this bubble.
     const assistantMessage: MessageType = { role: "assistant", content: "" };
     setChats((prev) =>
       prev.map((c) =>
@@ -208,13 +217,21 @@ export default function Chat() {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
+
+        // The proxy marks reasoning deltas with NUL bytes, which are rendered
+        // nowhere: while one is seen the reply has no content yet, so the
+        // bubble shows "Thinking..."; once text arrives it stops.
+        const hasMarker = buffer.includes(thinkingMarker);
+        const visible = hasMarker ? buffer.replaceAll(thinkingMarker, "") : buffer;
+        if (hasMarker || visible !== "") setThinking(hasMarker && visible === "");
+
         setChats((prev) =>
           prev.map((c) =>
             c.id === chatId
               ? {
                   ...c,
                   messages: c.messages.map((m, i) =>
-                    i === c.messages.length - 1 ? { ...m, content: buffer } : m,
+                    i === c.messages.length - 1 ? { ...m, content: visible } : m,
                   ),
                 }
               : c,
@@ -235,6 +252,7 @@ export default function Chat() {
         }),
       );
     } finally {
+      setThinking(false);
       setIsStreaming(false);
       inputRef.current?.focus();
     }
@@ -414,7 +432,12 @@ export default function Chat() {
             ) : (
               <div className="messages">
                 {messages.map((m, i) => (
-                  <Message key={i} message={m} />
+                  <Message
+                    key={i}
+                    message={m}
+                    waiting={isStreaming && i === messages.length - 1}
+                    thinking={isStreaming && thinking && i === messages.length - 1}
+                  />
                 ))}
                 <div ref={messagesEndRef} />
               </div>
