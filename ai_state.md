@@ -26,7 +26,7 @@ Chatbot Next: a Next.js web UI that chats with any local OpenAI-compatible LLM s
 - localhost:11434 is currently a **mock replay** SSE server (canned `reasoning` deltas then "Hello world!") — verify via `/v1/models` before live-LLM testing (real Ollama returns list JSON).
 
 ## Latest Session Delta
-- Implemented waiting/"Thinking…" indicator (UNCOMMITTED: `app/api/chat/route.ts`, `components/Chat.tsx`, `components/Message.tsx`, `app/globals.css`); fixed indicator hiding streamed partial text; verified in-app-browser (… → Thinking… → incremental text, no NUL in saved content) and build passes.
+- Implemented waiting/"Thinking…" indicator (`app/api/chat/route.ts`, `components/Chat.tsx`, `components/Message.tsx`, `app/globals.css`) — committed as e45c91f along with the dots fix and launch.bat; fixed indicator hiding streamed partial text; verified in-app-browser (… → Thinking… → incremental text, no NUL in saved content) and build passes.
 - Diagnosed "window disappears / page loads but no CSS": old minimized `start cmd /c` server (PID 11128) lingered after 13:12; test build rewrote `.next` → its CSS 404'd; re-running launch.bat died silently EADDRINUSE.
 - Killed PID 11128; rewrote `launch.bat` (server-in-launcher-window + port guard + browser helper); verified fresh run serves root/css/main-app all 200; then killed the test server too — nothing runs on :3001 now.
 - README + ai_state updated for both features.
@@ -34,5 +34,5 @@ Chatbot Next: a Next.js web UI that chats with any local OpenAI-compatible LLM s
 
 ## Immediate Next Actions
 1. User: double-click `launch.bat` (port free) — the launcher window IS the server console; closing it stops the server.
-2. Commit the thinking-indicator feature (consider `appVersion` bump in Chat.tsx); left uncommitted for review.
+2. Possible follow-up: bump `appVersion` in Chat.tsx (still 0.1.0.2; feature shipped in e45c91f without a bump).
 3. Easy wins, none started: stream cancellation, chat rename, delete-all.
