@@ -501,6 +501,7 @@ textarea {
   display: flex;
   gap: 10px;
   align-items: flex-end;
+  position: relative; /* the send button floats inside the textarea box */
 }
 
 .composer textarea {
@@ -525,21 +526,39 @@ textarea {
   border-color: var(--accent);
 }
 
+/* Send button overlays the composer box's bottom-right corner (the mockup the
+   user supplied): a dark pill with a paper-plane outline + "Send", positioned
+   against .composer-inner, which hugs the textarea, so right/bottom 14px
+   floats it 14px inside from the textarea's corner. Being out of the flex
+   flow also makes the textarea the full inner width. DOM order (button after
+   textarea) paints it on top. */
 .send-btn {
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 18px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   transition: background 0.15s ease;
 }
 
+.send-btn svg {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
 .send-btn:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .send-btn:disabled {

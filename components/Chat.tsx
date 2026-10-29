@@ -25,6 +25,26 @@ import {
 // App version shown in the top bar; bump on release.
 const appVersion = "0.1.1.6";
 
+// Send-button label: paper-plane outline (Feather "send" glyph coordinates)
+// + the word Send, per the user's mockup. A fragment (not a component) so the
+// main composer and the sideWindow template can both render it; the CSS puts
+// stroke on the svg.
+const sendButtonLabel = (
+  <>
+    <svg
+      className="send-ico"
+      viewBox="0 0 24 24"
+      width="15"
+      height="15"
+      aria-hidden="true"
+    >
+      <path d="M22 2 L11 18 L2 9 L22 2" />
+      <path d="M16 8 L2 9" />
+    </svg>
+    Send
+  </>
+);
+
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
 const diveWordLimit = 500;
@@ -765,7 +785,7 @@ export default function Chat() {
                 disabled={isStreaming || picker !== null || !sideDrafts[slot].trim()}
                 aria-label="Send message in this window"
               >
-                ➤
+                {sendButtonLabel}
               </button>
             </div>
           </div>
@@ -862,7 +882,7 @@ export default function Chat() {
                   disabled={isStreaming || picker !== null || !input.trim()}
                   aria-label="Send"
                 >
-                  ➤
+                  {sendButtonLabel}
                 </button>
               </div>
             </div>
