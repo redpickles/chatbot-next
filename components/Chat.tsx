@@ -181,10 +181,31 @@ const diveWordLimit = 500;
 // a child-sized retelling stays free of long digressions.
 const kidWordLimit = 300;
 
-// The two right-click entries that hand highlighted text to the window chooser
-// ("Deep dive" and "Explain this like I'm 10") differ ONLY in what they ask the
-// model, so the mode rides through picker → keyboard pick → diveToSlot.
-type DiveMode = "deep" | "kid";
+// The "Define this" cap: a definition is a compact thing by nature, so it gets
+// the shortest cap of the three right-click asks.
+const defineWordLimit = 150;
+
+// The three right-click entries that hand highlighted text to the window chooser
+// ("Deep dive", "Explain this like I'm 10" and "Define this") differ ONLY in
+// what they ask the model, so the mode rides through picker → keyboard pick →
+// diveToSlot.
+type DiveMode = "deep" | "kid" | "define";
+
+// The two guard notes an ask gets when it cannot open the chooser, per mode.
+const guardNotes: Record<DiveMode, { streaming: string; noChat: string }> = {
+  deep: {
+    streaming: "A reply is still streaming — deep dive once it finishes.",
+    noChat: "Open a chat first — a deep dive is kept inside a chat.",
+  },
+  kid: {
+    streaming: "A reply is still streaming — ask for the simpler one once it finishes.",
+    noChat: "Open a chat first — the explanation is kept inside a chat.",
+  },
+  define: {
+    streaming: "A reply is still streaming — ask for the definition once it finishes.",
+    noChat: "Open a chat first — a definition is kept inside a chat.",
+  },
+};
 
 // The proxy marks reasoning deltas with this NUL byte (see app/api/chat); it
 // is never part of model text, so it only drives the waiting indicator.
@@ -729,14 +750,15 @@ export default function Chat() {
     inputRef.current?.focus();
   }, []);
 
-  // "Deep dive" and "Explain this like I'm 10" from the right-click menu:
-  // stash the highlighted text and open the window chooser (WindowPicker
-  // overlay + the keyboard listener below). Both are filed inside a chat and
-  // pushed into a side window, so the guards are shared and only the `mode`
-  // they carry differs — it decides which request the pick eventually builds.
-  // Any window can start one, main or side, and the chooser always offers only
-  // the two side windows (2/3); `from` records where the right-click came from
-  // so the listener can carry a side window's thread along.
+  // "Deep dive", "Explain this like I'm 10" and "Define this" from the
+  // right-click menu: all three stash the highlighted text and open the window
+  // chooser (WindowPicker overlay + the keyboard listener below). All three are
+  // filed inside a chat and pushed into a side window, so the guards are shared
+  // and only the `mode` they carry differs — it decides which request the pick
+  // eventually builds. Any window can start one, main or side, and the chooser
+  // always offers only the two side windows (2/3); `from` records where the
+  // right-click came from so the listener can carry a side window's thread
+  // along.
   const openChooser = useCallback(
     (mode: DiveMode) => {
       if (!contextMenu) return;
@@ -746,18 +768,13 @@ export default function Chat() {
         return;
       }
       if (isStreaming) {
-        setMenuNote(mode === "kid"
-          ? "A reply is still streaming — ask for the simpler one once it finishes."
-          : "A reply is still streaming — deep dive once it finishes.");
+        setMenuNote(guardNotes[mode].streaming);
         return;
       }
-      // Both are filed inside the chat you are reading, so there has to be one.
+      // All three are filed inside the chat you are reading, so there has to be
+      // one.
       if (!activeChatId) {
-        setMenuNote(
-          mode === "kid"
-            ? "Open a chat first — the explanation is kept inside a chat."
-            : "Open a chat first — a deep dive is kept inside a chat.",
-        );
+        setMenuNote(guardNotes[mode].noChat);
         return;
       }
       setContextMenu(null);
@@ -768,11 +785,13 @@ export default function Chat() {
 
   const handleDeepDive = useCallback(() => openChooser("deep"), [openChooser]);
   const handleExplainKid = useCallback(() => openChooser("kid"), [openChooser]);
+  const handleDefineThis = useCallback(() => openChooser("define"), [openChooser]);
 
   // Fire what the chooser picked into this chat's side window slotIndex 0/1
   // (windows 2 and 3) and save it as a child of the chat it came from: a fresh
   // chat carrying the context messages and the ask (mode "deep" explores the
-  // chosen text in depth, mode "kid" retells it for a 10-year-old).
+  // chosen text in depth, mode "kid" retells it for a 10-year-old, mode
+  // "define" gives the meaning of a word or phrase).
   // context defaults to the open chat's messages; a side-window dive passes
   // the window's own thread as well so the model sees the text it dives into.
   // A slot that already holds one is replaced outright — the superseded chat is
@@ -789,17 +808,23 @@ export default function Chat() {
       // (right-clicking a chat that has no messages leaves nothing to dive into).
       const parentId = activeChatId;
       if (!parentId) return;
-      // The two asks share everything else: only how the model is told to talk.
-      const kid = mode === "kid";
-      const diveRequest: MessageType = {
-        role: "user",
-        content: kid
+      // The three asks share everything else: only what they tell the model to
+      // do with the quoted text, and how the filed chat is titled.
+      const ask =
+        mode === "define"
+          ? `Define the word or phrase quoted below, as it is used in the conversation above:\n\n> ${text}\n\nGive its core meaning in a couple of plain sentences first, then say how it is being used here in this chat. Add one short example sentence that shows the word in use, and if it has a nearby meaning that could be confused with this one, tell the two apart in a line. Keep the whole answer under ${defineWordLimit} words.`
+          : mode === "kid"
           ? `A 10-year-old is asking you to explain the part of the conversation above, quoted below, in a way they can follow:\n\n> ${text}\n\nSay it again in plain, everyday words a child could understand: short sentences, no jargon, no short forms or names they have not met in this chat (say what something does instead of naming it), one small example or something they can picture, and only what they need to follow it. If a word has to stay technical, say what it means in the same breath. Be friendly and concrete, never a lecture that drifts away from this chat. Keep the whole answer under ${kidWordLimit} words.`
-          : `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`,
-      };
+          : `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`;
+      const diveRequest: MessageType = { role: "user", content: ask };
       const newChat: Chat = {
         id: crypto.randomUUID(),
-        title: kid ? `Explain like I'm 10: ${text.slice(0, 40)}` : `Deep dive: ${text.slice(0, 40)}`,
+        title:
+          mode === "define"
+            ? `Define: ${text.slice(0, 40)}`
+            : mode === "kid"
+            ? `Explain like I'm 10: ${text.slice(0, 40)}`
+            : `Deep dive: ${text.slice(0, 40)}`,
         parentChatId: parentId,
         sideSlot: slotIndex,
         // The dive request itself is a message so the side window shows what was
@@ -1190,6 +1215,7 @@ export default function Chat() {
         onPaste={handlePaste}
         onDeepDive={handleDeepDive}
         onExplainKid={handleExplainKid}
+        onDefineThis={handleDefineThis}
         onDismiss={handleMenuDismiss}
       />
     </div>
