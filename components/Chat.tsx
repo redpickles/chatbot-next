@@ -23,7 +23,7 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.4";
+const appVersion = "0.1.1.5";
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -412,11 +412,21 @@ export default function Chat() {
   // box is the UA 2-row minimum, which shows a phantom blank line under a
   // single line of text; pinning to 0px first makes scrollHeight measure the
   // CONTENT (padding + lines), independent of the previous box. +2 adds the
-  // borders since the stylesheet uses border-box.
+  // borders since the stylesheet uses border-box. Chrome also lays a EMPTY
+  // textarea's placeholder text out inside the box, so a placeholder that
+  // wraps adds its wrapped lines to the measurement: the main composer's
+  // placeholder wraps to two lines, the side ones to one, which made the
+  // empty composers unequal heights. Clear the attribute for the
+  // measurement and restore it — all synchronous, so nothing repaints
+  // placeholder-less.
   const resizeComposer = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
+    const ph = el.getAttribute("placeholder");
+    if (ph !== null) el.removeAttribute("placeholder");
     el.style.height = "0px";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 22), 200) + 2}px`;
+    const fitted = Math.min(Math.max(el.scrollHeight, 22), 200) + 2;
+    if (ph !== null) el.setAttribute("placeholder", ph);
+    el.style.height = `${fitted}px`;
   };
 
   // Re-fit the composer box after its text changes (Paste sets the value
@@ -677,6 +687,23 @@ export default function Chat() {
   useEffect(() => {
     document.querySelector(`.windows [data-slot="3"] .messages`)?.lastElementChild?.scrollIntoView({behavior: "smooth"});
   }, [sideMessages[1]]);
+
+  // Fit the side composer boxes to their text too. The main textarea gets a
+  // fit pass on mount (its [input] effect), but a side textarea only resizes
+  // from its onChange, so a never-typed side box keeps the UA 2-row intrinsic
+  // height — taller than the fitted main box, so the three composers lined up
+  // at different heights. Deps: each window's own messages (a dive mounting
+  // into a slot remounts its textarea at UA height and needs the fit pass)
+  // plus sideDrafts (Paste refits; a repeat fit is idempotent anyway).
+  useEffect(() => {
+    for (const slotNum of [2, 3]) {
+      resizeComposer(
+        document.querySelector(
+          `.windows [data-slot="${slotNum}"] .composer textarea`,
+        ) as HTMLTextAreaElement | null,
+      );
+    }
+  }, [sideDrafts, sideMessages[0], sideMessages[1]]);
 
   // A side window for one slot: always rendered so each slot keeps its exact
   // third of .windows (the chooser's 1/2/3 line up with the slots), showing
