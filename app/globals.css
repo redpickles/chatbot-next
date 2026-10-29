@@ -305,6 +305,18 @@ textarea {
   min-width: 0;
 }
 
+/* Attached pictures sit under the line of text that named them. Both max-
+   values let the browser keep the aspect ratio, so a screenshot never outgrows
+   its window; the bubble (and the window's scroll) grows with it as usual. */
+.attached-image {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 /* Assistant replies render markdown, so let it flow normally instead of pre-wrap. */
 .msg.assistant .bubble.markdown {
   white-space: normal;
@@ -564,6 +576,85 @@ textarea {
 .send-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Attach: a + pill mirrors the send pill at the box's bottom-left corner. The
+   visible part is the glyph; the invisible <input type=file> stretched over it
+   IS the control — clicking opens the browser's native browse dialog (a page
+   cannot list local files otherwise), and OS drag-drop lands files on it too;
+   both fire its change event, staging the files. opacity 0 keeps it hit-testable
+   (visibility:hidden would not). */
+.attach-btn {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 10px; /* the mockup's + sits in a rounded SQUARE, unlike the send pill */
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.attach-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* The plus is drawn, not typed: a text "+" sits on the font's baseline, which
+   put its ink a few pixels below the square's center. An SVG grid item has no
+   line box, so place-items centers it exactly, and the path is symmetric in
+   its viewBox (2..14 of 0..16), so the arms are equidistant from every edge. */
+.attach-btn svg {
+  display: block;
+  pointer-events: none; /* the invisible file input owns the click */
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.attach-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Staged files show as chips stacked upward from just above the + pill, into
+   the extra room resizeComposer reserves per staged file (30px) at the box's
+   bottom, so the chips never cover the draft. Absolutely positioned (thus
+   painted above the textarea's own background) and out of the flex flow.
+   Clicking a chip unstages that file. */
+.attach-chips {
+  position: absolute;
+  left: 12px;
+  bottom: 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.attach-chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  padding: 3px 9px;
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.attach-chip:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* Scrollbars */

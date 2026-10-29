@@ -74,13 +74,29 @@ export async function POST(request: Request) {
 
   const endpoint = chatUrl(baseUrl);
 
+  // Vision-capable OpenAI-compatible servers want pictures as content PARTS,
+  // so the multimodal form is built here and only here: storage, the UI and
+  // older chats keep the plain content string plus a sibling `images` field.
+  // A message with no images goes over the wire untouched.
+  const outbound = messages.map((m) =>
+    m.images?.length
+      ? {
+          role: m.role,
+          content: [
+            ...(m.content ? [{ type: "text", text: m.content }] : []),
+            ...m.images.map((url) => ({ type: "image_url", image_url: { url } })),
+          ],
+        }
+      : { role: m.role, content: m.content },
+  );
+
   try {
     const upstream = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: model || undefined,
-        messages,
+        messages: outbound,
         stream: true,
       }),
     });

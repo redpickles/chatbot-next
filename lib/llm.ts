@@ -5,6 +5,11 @@ export type Role = "system" | "user" | "assistant";
 export interface Message {
   role: Role;
   content: string;
+  // Pictures the user attached, as base64 data URLs (already downscaled by the
+  // client). Optional and kept next to content rather than inside it so old
+  // chat files load unchanged; the chat route turns it into the OpenAI
+  // multimodal form only for the request, never in storage or the UI.
+  images?: string[];
 }
 
 // LocalStorage keys for user configuration.

@@ -23,7 +23,7 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.6";
+const appVersion = "0.1.1.7";
 
 // Send-button label: paper-plane outline (Feather "send" glyph coordinates)
 // + the word Send, per the user's mockup. A fragment (not a component) so the
@@ -44,6 +44,105 @@ const sendButtonLabel = (
     Send
   </>
 );
+
+// Staged attachments: the composer's bottom-left "+" is a transparent input
+// type=file overlay — clicking opens the browser's native browse dialog
+// (a web page cannot list local files otherwise), and dragging OS files
+// onto it lands them in .files too; both fire the change event. File TEXT
+// is read at send time and INLINED into the user message, so attached
+// content persists inside the chat file (no new storage shape) and the
+// attachByteCap keeps local-model context bounded. Images take the other
+// path: they are re-encoded (downscaled, JPEG) and sent as data URLs, which
+// the chat route turns into the OpenAI multimodal content form, and kept in
+// the chat file so every later turn still shows the model the same picture.
+// The re-encode matters because saving re-posts the whole chat list on every
+// streamed delta — raw base64 of a screenshot would be re-uploaded megabyte
+// by megabyte, token by token.
+const attachByteCap = 64 * 1024;
+const imageByteCap = 4 * 1024 * 1024;
+const imageMaxSide = 1024;
+
+const sizeLabel = (n: number) =>
+  n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
+
+// Files the browser reports no image type for still often are pictures, so
+// the extension has a say too (a dropped file keeps its type from the name).
+const isImage = (f: File) =>
+  f.type.startsWith("image/") || /\.(avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i.test(f.name);
+
+const fileKey = (f: File) => `${f.name} ${f.size}`;
+
+// Merge freshly picked files into a staged list (the picker/drag fires its
+// change event with the WHOLE selection, and can fire more than once),
+// deduped by name+size. Returns the same array identity when nothing new
+// came in so dependent effects do not churn.
+const mergeFiles = (prev: File[], picked: FileList | null): File[] => {
+  const seen = new Set(prev.map(fileKey));
+  const added = Array.from(picked ?? []).filter((f) => !seen.has(fileKey(f)));
+  return added.length ? [...prev, ...added] : prev;
+};
+
+// Turn a staged picture into a data URL the model can see: decode, draw it at
+// most imageMaxSide px on the longest edge, re-encode as JPEG. The re-encode is
+// what keeps the chat file (and the per-delta save post) small — a raw
+// screenshot's base64 would be re-uploaded on every streamed token. null means
+// "note only": over the cap, or the browser cannot decode it (HEIC).
+const encodeImage = async (f: File): Promise<string | null> => {
+  if (f.size > imageByteCap) return null;
+  try {
+    const bitmap = await createImageBitmap(f);
+    try {
+      const scale = Math.min(1, imageMaxSide / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      // JPEG has no alpha; flatten so a transparent cut-out does not turn black.
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      return canvas.toDataURL("image/jpeg", 0.9);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return null;
+  }
+};
+
+// Everything a user message gains from its staged files: text files inlined
+// behind their header (see attachByteCap), pictures as `images` data URLs the
+// route turns into image_url parts. Over-cap, undecodable, binary or
+// non-readable files keep just the header, so the thread still records what
+// the user attached and the model still gets the rest of the message.
+const attachParts = async (files: File[]): Promise<{ text: string; images: string[] }> => {
+  if (!files.length) return { text: "", images: [] };
+  const notes: string[] = [];
+  const images: string[] = [];
+  for (const f of files) {
+    if (isImage(f)) {
+      const url = await encodeImage(f);
+      if (url === null) {
+        notes.push(`Attached image: ${f.name} (${sizeLabel(f.size)}) — over the ${sizeLabel(imageByteCap)} cap or not decodable in the browser; the picture itself was not sent`);
+      } else {
+        notes.push(`Attached image: ${f.name} (${sizeLabel(f.size)})`);
+        images.push(url);
+      }
+      continue;
+    }
+    const label = `Attached file: ${f.name} (${sizeLabel(f.size)})`;
+    if (f.size > attachByteCap) {
+      notes.push(`${label} — over the ${sizeLabel(attachByteCap)} inline cap; content not sent`);
+      continue;
+    }
+    const body = await f.slice(0, attachByteCap).text();
+    notes.push(body.includes("\u0000") ? `${label} — binary file, not readable as text` : `${label}\n${body}`);
+  }
+  return { text: `\n\n${notes.join("\n\n")}`, images };
+};
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -89,6 +188,10 @@ export default function Chat() {
   // Draft text per side composer (window 2 and 3): each side window has its
   // own message box so the dive reply can be discussed there.
   const [sideDrafts, setSideDrafts] = useState<string[]>(["", ""]);
+
+  // Staged attachment files per composer: main + the two side drafts.
+  const [attachments, setAttachments] = useState<File[]>([]);
+  const [sideAttachments, setSideAttachments] = useState<File[][]>([[], []]);
   // Open deep-dive chooser (see WindowPicker + the keyboard listener below):
   // the text to send, plus note = feedback shown after an unselectable key,
   // plus from = the window the right-click came from (1 = main, 2/3 = side
@@ -380,13 +483,13 @@ export default function Chat() {
 
   const sendMessage = useCallback(async () => {
     const text = input.trim();
-    if (!text || isStreaming || picker !== null) return;
+    if ((!text && !attachments.length) || isStreaming || picker !== null) return;
 
     let chatId = activeChatId;
     if (!chatId) {
       const newChat: Chat = {
         id: crypto.randomUUID(),
-        title: text.slice(0, 40),
+        title: (text || (attachments[0]?.name ?? "")).slice(0, 40),
         messages: [],
         createdAt: Date.now(),
       };
@@ -395,7 +498,9 @@ export default function Chat() {
       chatId = newChat.id;
     }
 
-    const userMessage: MessageType = { role: "user", content: text };
+    const parts = await attachParts(attachments);
+    const userMessage: MessageType = { role: "user", content: text + parts.text };
+    if (parts.images.length) userMessage.images = parts.images;
     const currentMessages = chats.find((c) => c.id === chatId)?.messages ?? [];
     const upcomingMessages = [...currentMessages, userMessage];
 
@@ -406,15 +511,16 @@ export default function Chat() {
           ? {
               ...c,
               messages: upcomingMessages,
-              title: c.messages.length === 0 ? text.slice(0, 40) : c.title,
+              title: c.messages.length === 0 ? (text || (attachments[0]?.name ?? "")).slice(0, 40) : c.title,
             }
           : c,
       ),
     );
 
     setInput("");
+    setAttachments([]);
     await runStream(chatId, upcomingMessages);
-  }, [input, isStreaming, picker, chats, activeChatId, baseUrl, model, runStream]);
+  }, [input, attachments, isStreaming, picker, chats, activeChatId, baseUrl, model, runStream]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Keystrokes reach the textarea only when it already has focus, so a
@@ -448,7 +554,13 @@ export default function Chat() {
     // every composer shows 1.875x the height its exact text needs (empty =
     // ~85px). The stylesheet's max-height moves in step (375px), so long
     // drafts keep the same text capacity — the box is just never tight.
-    const roomy = Math.min((Math.max(el.scrollHeight, 22) + 2) * 1.875, 375);
+    const fit = Math.min((Math.max(el.scrollHeight, 22) + 2) * 1.875, 375);
+    // Staged attachment chips float in the bottom-left corner, so each file
+    // reserves 30px (chip + gap) at the box's bottom, keeping them off the
+    // draft text. Counted from the DOM (composer-inner hosts the chips) so
+    // this holds for all three composers without extra plumbing.
+    const chips = el.parentElement?.querySelectorAll(".attach-chip").length ?? 0;
+    const roomy = Math.min(fit + chips * 30, 375);
     if (ph !== null) el.setAttribute("placeholder", ph);
     el.style.height = `${Math.round(roomy)}px`;
   };
@@ -458,7 +570,7 @@ export default function Chat() {
   // new textarea content, so scrollHeight measurements here are accurate.
   useEffect(() => {
     resizeComposer(inputRef.current);
-  }, [input]);
+  }, [input, attachments]);
 
   const autoResize = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     resizeComposer(e.target);
@@ -640,20 +752,24 @@ export default function Chat() {
   // Send the side composer's draft into the chat that owns this slot (window
   // slot+2): appends the user turn, clears the draft, streams the reply into
   // that window. The dive chat is already seeded, so no title logic here.
-  const sendToSide = useCallback((slot: number, chatId: string) => {
+  const sendToSide = useCallback(async (slot: number, chatId: string) => {
     if (isStreaming) return;
     const text = (sideDrafts[slot] ?? "").trim();
-    if (!text) return;
+    const files = sideAttachments[slot];
+    if (!text && !files.length) return;
     const chat = chats.find((c) => c.id === chatId);
     if (!chat) return;
-    const userMessage: MessageType = { role: "user", content: text };
+    const parts = await attachParts(files);
+    const userMessage: MessageType = { role: "user", content: text + parts.text };
+    if (parts.images.length) userMessage.images = parts.images;
     const upcomingMessages = [...chat.messages, userMessage];
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...c, messages: upcomingMessages } : c)),
     );
     setSideDrafts((prev) => prev.map((d, i) => (i === slot ? "" : d)));
+    setSideAttachments((prev) => prev.map((a, i) => (i === slot ? [] : a)));
     void runStream(chatId, upcomingMessages);
-  }, [sideDrafts, isStreaming, chats, runStream]);
+  }, [sideDrafts, sideAttachments, isStreaming, chats, runStream]);
 
   // The chooser is picked by keyboard on the document, not the textarea:
   // while the chooser is open the composer is disabled so keys never type.
@@ -718,7 +834,9 @@ export default function Chat() {
   // height — taller than the fitted main box, so the three composers lined up
   // at different heights. Deps: each window's own messages (a dive mounting
   // into a slot remounts its textarea at UA height and needs the fit pass)
-  // plus sideDrafts (Paste refits; a repeat fit is idempotent anyway).
+  // plus sideDrafts (Paste refits; a repeat fit is idempotent anyway)
+  // plus sideAttachments (staging a file adds chips, whose reserved bottom
+  // room needs a refit even though the draft text did not change).
   useEffect(() => {
     for (const slotNum of [2, 3]) {
       resizeComposer(
@@ -727,7 +845,7 @@ export default function Chat() {
         ) as HTMLTextAreaElement | null,
       );
     }
-  }, [sideDrafts, sideMessages[0], sideMessages[1]]);
+  }, [sideDrafts, sideAttachments, sideMessages[0], sideMessages[1]]);
 
   // A side window for one slot: always rendered so each slot keeps its exact
   // third of .windows (the chooser's 1/2/3 line up with the slots), showing
@@ -760,6 +878,23 @@ export default function Chat() {
         {chatId ? (
           <div className="composer">
             <div className="composer-inner">
+              {sideAttachments[slot].length ? (
+                <div className="attach-chips">
+                  {sideAttachments[slot].map((f, i) => (
+                    <div
+                      key={i}
+                      className="attach-chip"
+                      onClick={() =>
+                        setSideAttachments((prev) =>
+                          prev.map((a, j) => (j === slot ? a.filter((_, k) => k !== i) : a)),
+                        )
+                      }
+                    >
+                      {f.name} · {sizeLabel(f.size)}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <textarea
                 className={focusedComposer === slot + 1 ? "focused" : undefined}
                 placeholder="Reply in this window… (Enter to send)"
@@ -782,11 +917,26 @@ export default function Chat() {
               <button
                 className="send-btn"
                 onClick={() => sendToSide(slot, chatId)}
-                disabled={isStreaming || picker !== null || !sideDrafts[slot].trim()}
+                disabled={
+                  isStreaming || picker !== null || (!sideDrafts[slot].trim() && !sideAttachments[slot].length)
+                }
                 aria-label="Send message in this window"
               >
                 {sendButtonLabel}
               </button>
+              <div className="attach-btn">
+                <svg className="attach-ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2V14M2 8H14" /></svg>
+                <input
+                  type="file"
+                  className="attach-input"
+                  aria-label="Attach files to this window"
+                  onChange={(e) =>
+                    setSideAttachments((prev) =>
+                      prev.map((a, i) => (i === slot ? mergeFiles(a, e.target.files) : a)),
+                    )
+                  }
+                />
+              </div>
             </div>
           </div>
         ) : null}
@@ -867,6 +1017,19 @@ export default function Chat() {
 
             <div className="composer">
               <div className="composer-inner">
+                {attachments.length ? (
+                  <div className="attach-chips">
+                    {attachments.map((f, i) => (
+                      <div
+                        key={i}
+                        className="attach-chip"
+                        onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}
+                      >
+                        {f.name} · {sizeLabel(f.size)}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 <textarea
                   ref={inputRef}
                   className={focusedComposer === 0 ? "focused" : undefined}
@@ -879,11 +1042,20 @@ export default function Chat() {
                 <button
                   className="send-btn"
                   onClick={sendMessage}
-                  disabled={isStreaming || picker !== null || !input.trim()}
+                  disabled={isStreaming || picker !== null || (!input.trim() && !attachments.length)}
                   aria-label="Send"
                 >
                   {sendButtonLabel}
                 </button>
+                <div className="attach-btn">
+                  <svg className="attach-ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2V14M2 8H14" /></svg>
+                  <input
+                    type="file"
+                    className="attach-input"
+                    aria-label="Attach files to this chat"
+                    onChange={(e) => setAttachments((prev) => mergeFiles(prev, e.target.files))}
+                  />
+                </div>
               </div>
             </div>
           </div>

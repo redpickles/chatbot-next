@@ -42,7 +42,16 @@ export default function Message({ message, waiting, thinking }: Props) {
   return (
     <div className={`msg ${role}${isError ? " error" : ""}`}>
       <div className="avatar">{roleLabels[role]}</div>
-      <div className={`bubble${isAssistant ? " markdown" : ""}`}>{body}</div>
+      {/* Attached pictures render under the line of text that named them, so
+          the bubble reads the way the user composed it. The data URLs are
+          ours (re-encoded client-side), never markup from the model, so no
+          sanitizing is needed; globals.css caps their size. */}
+      <div className={`bubble${isAssistant ? " markdown" : ""}`}>
+        {body}
+        {message.images?.map((src, i) => (
+          <img key={i} className="attached-image" src={src} alt={`Attached image ${i + 1}`} />
+        ))}
+      </div>
     </div>
   );
 }
