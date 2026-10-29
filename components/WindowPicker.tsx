@@ -2,9 +2,11 @@
 
 interface Props {
   /* The open deep-dive chooser: the text headed for a side window, an
-     optional note shown after an unselectable key press, and the window
-     the right-click came from (1 = main, 2/3 = side). null = closed. */
-  picker: { text: string; note: string | null; from: number } | null;
+     optional note shown after an unselectable key press, the window
+     the right-click came from (1 = main, 2/3 = side), and which ask the
+     pick will build ("deep" explores it, "kid" retells it simply).
+     null = closed. */
+  picker: { text: string; note: string | null; from: number; mode: "deep" | "kid" } | null;
 }
 
 export default function WindowPicker({ picker }: Props) {
@@ -20,7 +22,9 @@ export default function WindowPicker({ picker }: Props) {
       <div className="picker-slot">2</div>
       <div className="picker-slot">3</div>
       <div className="picker-note">
-        Press 2 or 3 to send this to that chat window — Esc cancels.
+        {picker.mode === "kid"
+          ? "Press 2 or 3 to get the simpler explanation of this in that chat window — Esc cancels."
+          : "Press 2 or 3 to send this to that chat window — Esc cancels."}
       </div>
       {picker.note ? <div className="picker-subnote">{picker.note}</div> : null}
     </div>

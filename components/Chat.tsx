@@ -177,6 +177,15 @@ const attachParts = async (files: File[]): Promise<{ text: string; images: strin
 // lever than this, and it keeps a dive readable inside its side window.
 const diveWordLimit = 500;
 
+// The "Explain this like I'm 10" cap: shorter than a deep dive on purpose, so
+// a child-sized retelling stays free of long digressions.
+const kidWordLimit = 300;
+
+// The two right-click entries that hand highlighted text to the window chooser
+// ("Deep dive" and "Explain this like I'm 10") differ ONLY in what they ask the
+// model, so the mode rides through picker → keyboard pick → diveToSlot.
+type DiveMode = "deep" | "kid";
+
 // The proxy marks reasoning deltas with this NUL byte (see app/api/chat); it
 // is never part of model text, so it only drives the waiting indicator.
 const thinkingMarker = "\u0000";
@@ -231,7 +240,7 @@ export default function Chat() {
   // plus from = the window the right-click came from (1 = main, 2/3 = side
   // windows; a dive started from a side window also carries that window's
   // own thread as context).
-  const [picker, setPicker] = useState<{ text: string; note: string | null; from: number } | null>(null);
+  const [picker, setPicker] = useState<{ text: string; note: string | null; from: number; mode: DiveMode } | null>(null);
   // Chat currently streaming: decides which window's last bubble gets the
   // waiting/"Thinking…" flags while the reply hasn't started (deep dives
   // stream in a side window, not the main one).
@@ -720,52 +729,77 @@ export default function Chat() {
     inputRef.current?.focus();
   }, []);
 
-  // "Deep dive" from the right-click menu: stash the highlighted text and open
-  // the window chooser (WindowPicker overlay + the keyboard listener below).
-  // Any window can start a dive — main or side — and the chooser always offers
-  // only the two side windows (2/3); `from` records where the right-click
-  // came from so the listener can carry a side window's thread into the dive.
-  const handleDeepDive = useCallback(() => {
-    if (!contextMenu) return;
-    const text = contextMenu.text.trim();
-    if (!text) {
+  // "Deep dive" and "Explain this like I'm 10" from the right-click menu:
+  // stash the highlighted text and open the window chooser (WindowPicker
+  // overlay + the keyboard listener below). Both are filed inside a chat and
+  // pushed into a side window, so the guards are shared and only the `mode`
+  // they carry differs — it decides which request the pick eventually builds.
+  // Any window can start one, main or side, and the chooser always offers only
+  // the two side windows (2/3); `from` records where the right-click came from
+  // so the listener can carry a side window's thread along.
+  const openChooser = useCallback(
+    (mode: DiveMode) => {
+      if (!contextMenu) return;
+      const text = contextMenu.text.trim();
+      if (!text) {
+        setContextMenu(null);
+        return;
+      }
+      if (isStreaming) {
+        setMenuNote(mode === "kid"
+          ? "A reply is still streaming — ask for the simpler one once it finishes."
+          : "A reply is still streaming — deep dive once it finishes.");
+        return;
+      }
+      // Both are filed inside the chat you are reading, so there has to be one.
+      if (!activeChatId) {
+        setMenuNote(
+          mode === "kid"
+            ? "Open a chat first — the explanation is kept inside a chat."
+            : "Open a chat first — a deep dive is kept inside a chat.",
+        );
+        return;
+      }
       setContextMenu(null);
-      return;
-    }
-    if (isStreaming) {
-      setMenuNote("A reply is still streaming — deep dive once it finishes.");
-      return;
-    }
-    // A dive is filed inside the chat you are reading, so there has to be one.
-    if (!activeChatId) {
-      setMenuNote("Open a chat first — a deep dive is kept inside a chat.");
-      return;
-    }
-    setContextMenu(null);
-    setPicker({ text, note: null, from: contextMenu.slot });
-  }, [activeChatId, contextMenu, isStreaming]);
+      setPicker({ text, note: null, from: contextMenu.slot, mode });
+    },
+    [activeChatId, contextMenu, isStreaming],
+  );
 
-  // Fire the dive into this chat's side window slotIndex 0/1 (windows 2 and 3)
-  // and save it as a child of the chat it came from: a fresh chat carrying the
-  // context messages, asking the model to explore the chosen text in depth.
+  const handleDeepDive = useCallback(() => openChooser("deep"), [openChooser]);
+  const handleExplainKid = useCallback(() => openChooser("kid"), [openChooser]);
+
+  // Fire what the chooser picked into this chat's side window slotIndex 0/1
+  // (windows 2 and 3) and save it as a child of the chat it came from: a fresh
+  // chat carrying the context messages and the ask (mode "deep" explores the
+  // chosen text in depth, mode "kid" retells it for a 10-year-old).
   // context defaults to the open chat's messages; a side-window dive passes
   // the window's own thread as well so the model sees the text it dives into.
-  // A slot that already holds a dive is replaced outright — the superseded
-  // chat is deleted, because it was only reachable from that slot.
+  // A slot that already holds one is replaced outright — the superseded chat is
+  // deleted, because it was only reachable from that slot.
   const deepDiveToSlot = useCallback(
-    (slotIndex: number, text: string, context: MessageType[] = activeChat?.messages ?? []) => {
+    (
+      slotIndex: number,
+      text: string,
+      context: MessageType[] = activeChat?.messages ?? [],
+      mode: DiveMode = "deep",
+    ) => {
       if (isStreaming) return;
       // The dive is filed under the chat you are reading, so there must be one
       // (right-clicking a chat that has no messages leaves nothing to dive into).
       const parentId = activeChatId;
       if (!parentId) return;
+      // The two asks share everything else: only how the model is told to talk.
+      const kid = mode === "kid";
       const diveRequest: MessageType = {
         role: "user",
-        content: `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`,
+        content: kid
+          ? `A 10-year-old is asking you to explain the part of the conversation above, quoted below, in a way they can follow:\n\n> ${text}\n\nSay it again in plain, everyday words a child could understand: short sentences, no jargon, no short forms or names they have not met in this chat (say what something does instead of naming it), one small example or something they can picture, and only what they need to follow it. If a word has to stay technical, say what it means in the same breath. Be friendly and concrete, never a lecture that drifts away from this chat. Keep the whole answer under ${kidWordLimit} words.`
+          : `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`,
       };
       const newChat: Chat = {
         id: crypto.randomUUID(),
-        title: `Deep dive: ${text.slice(0, 40)}`,
+        title: kid ? `Explain like I'm 10: ${text.slice(0, 40)}` : `Deep dive: ${text.slice(0, 40)}`,
         parentChatId: parentId,
         sideSlot: slotIndex,
         // The dive request itself is a message so the side window shows what was
@@ -815,7 +849,7 @@ export default function Chat() {
   // while the chooser is open the composer is disabled so keys never type.
   useEffect(() => {
     if (!picker) return;
-    const { text, from } = picker;
+    const { text, from, mode } = picker;
     let handled = false;
     const onKey = (e: KeyboardEvent) => {
       // Key repeat fires several events before the state flush dismisses the
@@ -842,7 +876,7 @@ export default function Chat() {
       const source = from > 1
         ? chats.find((c) => c.parentChatId === activeChatId && c.sideSlot === from - 2)
         : null;
-      void deepDiveToSlot(slot, text, [...(activeChat?.messages ?? []), ...(source?.messages ?? [])]);
+      void deepDiveToSlot(slot, text, [...(activeChat?.messages ?? []), ...(source?.messages ?? [])], mode);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -1155,6 +1189,7 @@ export default function Chat() {
         onCopy={handleCopy}
         onPaste={handlePaste}
         onDeepDive={handleDeepDive}
+        onExplainKid={handleExplainKid}
         onDismiss={handleMenuDismiss}
       />
     </div>

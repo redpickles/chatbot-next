@@ -13,10 +13,13 @@ interface Props {
   /* Deep dive: stashes the menu's text and opens the window chooser — from
      any window, main or side; the chooser only offers windows 2/3. */
   onDeepDive: () => void;
+  /* "Explain this like I'm 10": the same route as the deep dive (same text,
+     same chooser, same side window), only the ask the model gets is simpler. */
+  onExplainKid: () => void;
   onDismiss: () => void;
 }
 
-export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, onDismiss }: Props) {
+export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, onExplainKid, onDismiss }: Props) {
   // Closed: render nothing at all, so right-clicks still reach .main.
   if (!menu) return null;
 
@@ -37,8 +40,12 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
       <div
         className="context-menu"
         style={{
+          // Four items now (Copy / Paste / Deep dive / Explain this like I'm 10),
+          // plus the optional note line under them: the bottom clamp keeps the
+          // taller box on screen with a note (164px of items + ~22px note + 8px
+          // margin), so a menu opened near the bottom edge never hangs off it.
           left: `clamp(8px, ${x + 10}px, calc(100vw - 208px))`,
-          top: `clamp(8px, ${y + 10}px, calc(100vh - 170px))`,
+          top: `clamp(8px, ${y + 10}px, calc(100vh - 200px))`,
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -50,6 +57,9 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
         </button>
         <button className="context-item" onClick={onDeepDive} aria-label="Deep dive: explore this highlighted text in another chat window">
           Deep dive
+        </button>
+        <button className="context-item" onClick={onExplainKid} aria-label="Explain this like I'm 10: say the highlighted text again in simple words a child could follow, in another chat window">
+          Explain this like I'm 10
         </button>
         {note ? <p className="context-note">{note}</p> : null}
       </div>
