@@ -23,7 +23,7 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.0";
+const appVersion = "0.1.1.1";
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -55,9 +55,11 @@ export default function Chat() {
   const [testing, setTesting] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Right-click menu over the chat window (null = closed) and the reason a
-  // clipboard action was blocked by the browser.
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; text: string } | null>(null);
+  // Right-click menu over any chat window (null = closed); slot is the window
+  // it was opened in (1 = main, 2/3 = side windows) and decides where Paste
+  // lands and how a deep dive is filed — plus the reason a clipboard action
+  // was blocked by the browser.
+  const [contextMenu, setContextMenu] = useState<{ slot: number; x: number; y: number; text: string } | null>(null);
   const [menuNote, setMenuNote] = useState<string | null>(null);
   // Draft text per side composer (window 2 and 3): each side window has its
   // own message box so the dive reply can be discussed there.
@@ -413,26 +415,31 @@ export default function Chat() {
     setInput(e.target.value);
   };
 
-  // Right-click menu for the chat window. The browser's own menu is suppressed
-  // because this app has its own (Copy / Paste).
+  // Right-click menu for the chat windows. The browser's own menu is suppressed
+  // because this app has its own (Copy / Paste). Side windows get the same
+  // menu: the window carrying the event's data-slot is the side one.
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     // Copy is based on the highlighted (selected) text: if the user drag-selected
     // part of a message, that selection is what Copy should put on the clipboard.
     // With no selection, fall back to the whole bubble under the cursor.
     const selected = document.getSelection()?.toString() ?? "";
+    // Which window was clicked (main has no data-slot → 1).
+    const win = e.currentTarget?.closest(".main") as HTMLElement | null;
     setContextMenu({
+      slot: Number(win?.dataset.slot ?? 1),
       x: e.clientX,
       y: e.clientY,
-      text: selected !== "" ? selected : (bubbleAt(e.clientX, e.clientY)?.innerText ?? ""),
+      text: selected !== "" ? selected : (bubbleAt(e.clientX, e.clientY, win)?.innerText ?? ""),
     });
     setMenuNote(null);
   };
 
-  // The bubble the right-click landed on, or the last one when it landed on
-  // padding or a gap. Copy puts that text on the clipboard.
-  const bubbleAt = (x: number, y: number) => {
-    const bubbles = document.querySelectorAll(".bubble");
+  // The bubble the right-click landed on in that window, or the last one when
+  // it landed on padding or a gap. Copy puts that text on the clipboard.
+  const bubbleAt = (x: number, y: number, win: HTMLElement | null) => {
+    if (!win) return null;
+    const bubbles = win.querySelectorAll(".bubble");
     let last: HTMLElement | null = null;
     for (let i = 0; i < bubbles.length; i++) {
       const bubble = bubbles[i] as HTMLElement;
@@ -477,15 +484,32 @@ export default function Chat() {
         const text = clip.trim();
         setContextMenu(null);
         if (!text) return;
-        // Append like Ctrl+V at the caret: never invent a separator newline.
-        setInput((inputRef.current?.value ?? "") + text);
-        // The Paste button click moved DOM focus off the composer (React 19
-        // unfocuses clicked buttons). Restore focus so the typing flow keeps
-        // working; the border stays put because it is class-driven.
-        inputRef.current?.focus();
+        if (contextMenu.slot === 1) {
+          // Append like Ctrl+V at the caret: never invent a separator newline.
+          setInput((inputRef.current?.value ?? "") + text);
+          // The Paste button click moved DOM focus off the composer (React 19
+          // unfocuses clicked buttons). Restore focus so the typing flow keeps
+          // working; the border stays put because it is class-driven.
+          inputRef.current?.focus();
+        } else {
+          // Right-clicked in a side window: paste into THAT window's composer.
+          // Set the DOM value directly (the re-render's matching value prop is
+          // then a no-op), and mirror it into sideDrafts so the send button and
+          // sendToSide see the same draft.
+          const slotIndex = contextMenu.slot - 2;
+          const textarea = document.querySelector(
+            `.windows [data-slot="${contextMenu.slot}"] .composer textarea`,
+          ) as HTMLTextAreaElement | null;
+          if (!textarea) return;
+          textarea.value += text;
+          setSideDrafts((prev) =>
+            prev.map((d, i) => (i === slotIndex ? textarea.value : d)),
+          );
+          textarea.focus();
+        }
       })
       .catch(() => setMenuNote("This page cannot read the clipboard — press Ctrl+V in the box instead."));
-  }, [contextMenu, isStreaming]);
+  }, [contextMenu, isStreaming, sideDrafts]);
 
   const handleMenuDismiss = useCallback(() => {
     setContextMenu(null);
@@ -494,8 +518,11 @@ export default function Chat() {
     inputRef.current?.focus();
   }, []);
 
-  // "Deep dive" from the right-click menu: stash the highlighted text and open
-  // the window chooser (WindowPicker overlay + the keyboard listener below).
+  // "Deep dive" from the right-click menu: from the main window, stash the
+  // highlighted text and open the window chooser (WindowPicker overlay + the
+  // keyboard listener below). From a side window, dive deeper where you are —
+  // the new dive replaces THAT window's dive outright (it was only reachable
+  // from there, so its storage is reclaimed), no chooser needed.
   const handleDeepDive = useCallback(() => {
     if (!contextMenu) return;
     const text = contextMenu.text.trim();
@@ -512,50 +539,69 @@ export default function Chat() {
       setMenuNote("Open a chat first — a deep dive is kept inside a chat.");
       return;
     }
+    if (contextMenu.slot > 1) {
+      // The chooser is main-window machinery; a side dive must not fire while
+      // it is up, since its keys would then replace the new dive. Keep the
+      // menu open so the note is actually shown.
+      if (picker) {
+        setMenuNote("The window chooser is open — press Esc first.");
+        return;
+      }
+      setContextMenu(null);
+      const slotIndex = contextMenu.slot - 2;
+      const side = chats.find((c) => c.parentChatId === activeChatId && c.sideSlot === slotIndex);
+      // Context: the open chat PLUS this window's own thread, so the model
+      // actually sees the text being dived into, not just the parent chat.
+      void deepDiveToSlot(slotIndex, text, [...(activeChat?.messages ?? []), ...(side?.messages ?? [])]);
+      return;
+    }
     setContextMenu(null);
     setPicker({ text, note: null });
-  }, [activeChatId, contextMenu, isStreaming]);
+  }, [activeChatId, chats, contextMenu, picker, isStreaming]);
 
   // Fire the dive into this chat's side window slotIndex 0/1 (windows 2 and 3)
   // and save it as a child of the chat it came from: a fresh chat carrying the
-  // current chat's messages as context, asking the model to explore the chosen
-  // text in depth. A slot that already holds a dive is replaced outright — the
-  // superseded chat is deleted, because it was only reachable from that slot.
-  const deepDiveToSlot = useCallback((slotIndex: number, text: string) => {
-    if (isStreaming) return;
-    // The dive is filed under the chat you are reading, so there must be one
-    // (right-clicking a chat that has no messages leaves nothing to dive into).
-    const parentId = activeChatId;
-    if (!parentId) return;
-    const diveRequest: MessageType = {
-      role: "user",
-      content: `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`,
-    };
-    const context = activeChat?.messages ?? [];
-    const newChat: Chat = {
-      id: crypto.randomUUID(),
-      title: `Deep dive: ${text.slice(0, 40)}`,
-      parentChatId: parentId,
-      sideSlot: slotIndex,
-      // The dive request itself is a message so the side window shows what was
-      // asked, while the fetch additionally carries the current chat as
-      // context (see upcomingMessages below).
-      messages: [diveRequest],
-      createdAt: Date.now(),
-    };
-    // Replace this parent's occupant of the slot (its earlier dive): dropped
-    // from the saved chats entirely, so nothing invisible piles up.
-    setChats((prev) => [
-      newChat,
-      ...prev.filter(
-        (c) =>
-          !(c.parentChatId === parentId && c.sideSlot === slotIndex),
-      ),
-    ]);
-    // A replaced slot starts with a clean draft.
-    setSideDrafts((prev) => prev.map((d, i) => (i === slotIndex ? "" : d)));
-    void runStream(newChat.id, [...context, diveRequest]);
-  }, [chats, activeChatId, isStreaming, runStream]);
+  // context messages, asking the model to explore the chosen text in depth.
+  // context defaults to the open chat's messages; a side-window dive passes
+  // the window's own thread as well so the model sees the text it dives into.
+  // A slot that already holds a dive is replaced outright — the superseded
+  // chat is deleted, because it was only reachable from that slot.
+  const deepDiveToSlot = useCallback(
+    (slotIndex: number, text: string, context: MessageType[] = activeChat?.messages ?? []) => {
+      if (isStreaming) return;
+      // The dive is filed under the chat you are reading, so there must be one
+      // (right-clicking a chat that has no messages leaves nothing to dive into).
+      const parentId = activeChatId;
+      if (!parentId) return;
+      const diveRequest: MessageType = {
+        role: "user",
+        content: `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`,
+      };
+      const newChat: Chat = {
+        id: crypto.randomUUID(),
+        title: `Deep dive: ${text.slice(0, 40)}`,
+        parentChatId: parentId,
+        sideSlot: slotIndex,
+        // The dive request itself is a message so the side window shows what was
+        // asked, while the fetch additionally carries the context messages.
+        messages: [diveRequest],
+        createdAt: Date.now(),
+      };
+      // Replace this parent's occupant of the slot (its earlier dive): dropped
+      // from the saved chats entirely, so nothing invisible piles up.
+      setChats((prev) => [
+        newChat,
+        ...prev.filter(
+          (c) =>
+            !(c.parentChatId === parentId && c.sideSlot === slotIndex),
+        ),
+      ]);
+      // A replaced slot starts with a clean draft.
+      setSideDrafts((prev) => prev.map((d, i) => (i === slotIndex ? "" : d)));
+      void runStream(newChat.id, [...context, diveRequest]);
+    },
+    [chats, activeChatId, isStreaming, runStream],
+  );
 
   // Send the side composer's draft into the chat that owns this slot (window
   // slot+2): appends the user turn, clears the draft, streams the reply into
@@ -627,7 +673,12 @@ export default function Chat() {
   const sideWindow = (chatId: string | null, slot: number) => {
     const msgs = chatId ? (chats.find((c) => c.id === chatId)?.messages ?? []) : [];
     return (
-      <div className="main" data-slot={`${slot + 2}`} key={slot}>
+      <div
+        className="main"
+        data-slot={`${slot + 2}`}
+        key={slot}
+        onContextMenu={handleContextMenu}
+      >
         <div className="messages">
           {msgs.map((m, i) => (
             <Message
