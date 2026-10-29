@@ -23,7 +23,7 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.1";
+const appVersion = "0.1.1.2";
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -65,8 +65,11 @@ export default function Chat() {
   // own message box so the dive reply can be discussed there.
   const [sideDrafts, setSideDrafts] = useState<string[]>(["", ""]);
   // Open deep-dive chooser (see WindowPicker + the keyboard listener below):
-  // the text to send, plus note = feedback shown after an unselectable key.
-  const [picker, setPicker] = useState<{ text: string; note: string | null } | null>(null);
+  // the text to send, plus note = feedback shown after an unselectable key,
+  // plus from = the window the right-click came from (1 = main, 2/3 = side
+  // windows; a dive started from a side window also carries that window's
+  // own thread as context).
+  const [picker, setPicker] = useState<{ text: string; note: string | null; from: number } | null>(null);
   // Chat currently streaming: decides which window's last bubble gets the
   // waiting/"Thinking…" flags while the reply hasn't started (deep dives
   // stream in a side window, not the main one).
@@ -518,11 +521,11 @@ export default function Chat() {
     inputRef.current?.focus();
   }, []);
 
-  // "Deep dive" from the right-click menu: from the main window, stash the
-  // highlighted text and open the window chooser (WindowPicker overlay + the
-  // keyboard listener below). From a side window, dive deeper where you are —
-  // the new dive replaces THAT window's dive outright (it was only reachable
-  // from there, so its storage is reclaimed), no chooser needed.
+  // "Deep dive" from the right-click menu: stash the highlighted text and open
+  // the window chooser (WindowPicker overlay + the keyboard listener below).
+  // Any window can start a dive — main or side — and the chooser always offers
+  // only the two side windows (2/3); `from` records where the right-click
+  // came from so the listener can carry a side window's thread into the dive.
   const handleDeepDive = useCallback(() => {
     if (!contextMenu) return;
     const text = contextMenu.text.trim();
@@ -539,25 +542,9 @@ export default function Chat() {
       setMenuNote("Open a chat first — a deep dive is kept inside a chat.");
       return;
     }
-    if (contextMenu.slot > 1) {
-      // The chooser is main-window machinery; a side dive must not fire while
-      // it is up, since its keys would then replace the new dive. Keep the
-      // menu open so the note is actually shown.
-      if (picker) {
-        setMenuNote("The window chooser is open — press Esc first.");
-        return;
-      }
-      setContextMenu(null);
-      const slotIndex = contextMenu.slot - 2;
-      const side = chats.find((c) => c.parentChatId === activeChatId && c.sideSlot === slotIndex);
-      // Context: the open chat PLUS this window's own thread, so the model
-      // actually sees the text being dived into, not just the parent chat.
-      void deepDiveToSlot(slotIndex, text, [...(activeChat?.messages ?? []), ...(side?.messages ?? [])]);
-      return;
-    }
     setContextMenu(null);
-    setPicker({ text, note: null });
-  }, [activeChatId, chats, contextMenu, picker, isStreaming]);
+    setPicker({ text, note: null, from: contextMenu.slot });
+  }, [activeChatId, contextMenu, isStreaming]);
 
   // Fire the dive into this chat's side window slotIndex 0/1 (windows 2 and 3)
   // and save it as a child of the chat it came from: a fresh chat carrying the
@@ -625,7 +612,7 @@ export default function Chat() {
   // while the chooser is open the composer is disabled so keys never type.
   useEffect(() => {
     if (!picker) return;
-    const { text } = picker;
+    const { text, from } = picker;
     let handled = false;
     const onKey = (e: KeyboardEvent) => {
       // Key repeat fires several events before the state flush dismisses the
@@ -645,11 +632,18 @@ export default function Chat() {
       if (slot < 0) return;
       handled = true;
       setPicker(null);
-      void deepDiveToSlot(slot, text);
+      // Dives are offered from any window but only push into 2/3. If the
+      // right-click came from a side window, carry that window's own thread
+      // (read BEFORE setChats, so pressing the same number as the source
+      // still dives deeper into a window that replaces itself).
+      const source = from > 1
+        ? chats.find((c) => c.parentChatId === activeChatId && c.sideSlot === from - 2)
+        : null;
+      void deepDiveToSlot(slot, text, [...(activeChat?.messages ?? []), ...(source?.messages ?? [])]);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [picker, deepDiveToSlot]);
+  }, [picker, chats, activeChatId, activeChat, deepDiveToSlot]);
 
   // While the chooser is open the composer is disabled, so focus cannot stay
   // (a disabled textarea refuses focus()). Re-focus once it closes — pick or

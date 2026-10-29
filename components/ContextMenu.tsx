@@ -10,8 +10,8 @@ interface Props {
   note: string | null;
   onCopy: () => void;
   onPaste: () => void;
-  /* Deep dive: main window stashes the menu's text and opens the window
-     chooser; a side window dives deeper in place (replaces its own dive). */
+  /* Deep dive: stashes the menu's text and opens the window chooser — from
+     any window, main or side; the chooser only offers windows 2/3. */
   onDeepDive: () => void;
   onDismiss: () => void;
 }
@@ -48,15 +48,7 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
         <button className="context-item" onClick={onPaste} aria-label="Paste clipboard into the message box">
           Paste
         </button>
-        <button
-          className="context-item"
-          onClick={onDeepDive}
-          aria-label={
-            menu.slot > 1
-              ? "Deep dive: explore this highlighted text deeper, replacing this window"
-              : "Deep dive: explore this highlighted text in another chat window"
-          }
-        >
+        <button className="context-item" onClick={onDeepDive} aria-label="Deep dive: explore this highlighted text in another chat window">
           Deep dive
         </button>
         {note ? <p className="context-note">{note}</p> : null}

@@ -1,9 +1,10 @@
 "use client";
 
 interface Props {
-  /* The open deep-dive chooser: the text headed for a side window, plus an
-     optional note shown after an unselectable key press. null = closed. */
-  picker: { text: string; note: string | null } | null;
+  /* The open deep-dive chooser: the text headed for a side window, an
+     optional note shown after an unselectable key press, and the window
+     the right-click came from (1 = main, 2/3 = side). null = closed. */
+  picker: { text: string; note: string | null; from: number } | null;
 }
 
 export default function WindowPicker({ picker }: Props) {
