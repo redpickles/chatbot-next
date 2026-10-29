@@ -11,7 +11,20 @@ export interface Message {
 export const STORAGE_KEYS = {
   baseUrl: "chatbox.base_url",
   model: "chatbox.model",
+  fontScale: "chatbox.font_scale",
 } as const;
+
+// Chat text size as a multiplier of the default (1 = as the stylesheet is
+// written). Range is deliberately narrow: much below 0.7 is unreadable, much
+// above 1.7 makes bubbles overflow their window.
+export const FONT_SCALE_MIN = 0.7;
+export const FONT_SCALE_MAX = 1.7;
+export const FONT_SCALE_DEFAULT = 1;
+
+export function clampFontScale(scale: number): number {
+  if (!Number.isFinite(scale)) return FONT_SCALE_DEFAULT;
+  return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, scale));
+}
 
 export const DEFAULT_BASE_URL = "http://localhost:11434";
 
@@ -50,6 +63,19 @@ export function loadModel(): string | null {
 export function saveModel(model: string): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(STORAGE_KEYS.model, model);
+}
+
+// Chat text size: a number, so it is stored as text and re-parsed on load.
+// Absent or garbage means the default.
+export function loadFontScale(): number {
+  if (typeof window === "undefined") return FONT_SCALE_DEFAULT;
+  const raw = window.localStorage.getItem(STORAGE_KEYS.fontScale);
+  return raw === null ? FONT_SCALE_DEFAULT : clampFontScale(Number(raw));
+}
+
+export function saveFontScale(scale: number): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STORAGE_KEYS.fontScale, String(clampFontScale(scale)));
 }
 
 // A saved conversation.

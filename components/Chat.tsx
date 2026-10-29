@@ -8,18 +8,22 @@ import ContextMenu from "./ContextMenu";
 import WindowPicker from "./WindowPicker";
 import {
   DEFAULT_BASE_URL,
+  FONT_SCALE_DEFAULT,
   loadBaseUrl,
   loadLegacyChats,
+  loadFontScale,
   loadModel,
   Message as MessageType,
   saveBaseUrl,
+  saveFontScale,
   saveModel,
   clearLegacyChats,
+  clampFontScale,
   type Chat,
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.0.2";
+const appVersion = "0.1.1.0";
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -33,6 +37,10 @@ export default function Chat() {
   const [baseUrl, setBaseUrl] = useState<string>(DEFAULT_BASE_URL);
   const [model, setModel] = useState<string | null>(null);
   const [models, setModels] = useState<string[]>([]);
+  // Chat text size (Settings slider): a multiplier of the stylesheet default,
+  // written to the page as --chat-scale on the root element so .messages in
+  // globals.css can scale the chat text (and only the chat text) with it.
+  const [fontScale, setFontScale] = useState(FONT_SCALE_DEFAULT);
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -94,6 +102,7 @@ export default function Chat() {
   useEffect(() => {
     setBaseUrl(loadBaseUrl());
     setModel(loadModel());
+    setFontScale(loadFontScale());
 
     const legacy = loadLegacyChats();
     fetch("/api/chats")
@@ -133,6 +142,18 @@ export default function Chat() {
   useEffect(() => {
     if (model) saveModel(model);
   }, [model]);
+  useEffect(() => {
+    saveFontScale(fontScale);
+  }, [fontScale]);
+  // The slider's value reaches the page as a CSS custom property: React's
+  // style attribute is typed without custom properties, so it is set on the
+  // root element here and `.messages` in globals.css scales bubbles with it.
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--chat-scale",
+      String(fontScale),
+    );
+  }, [fontScale]);
 
   // Fetch the model list whenever the base URL changes.
   useEffect(() => {
@@ -184,6 +205,12 @@ export default function Chat() {
   const handleModelChange = useCallback((next: string) => {
     setModel(next);
     saveModel(next);
+  }, []);
+
+  // The slider already lands inside the allowed range, but clamp anyway so a
+  // dragged value or a hand-edited localStorage key cannot skew the layout.
+  const handleFontScaleChange = useCallback((scale: number) => {
+    setFontScale(clampFontScale(scale));
   }, []);
 
   const handleTest = useCallback(async () => {
@@ -690,7 +717,9 @@ export default function Chat() {
           onDelete={handleDeleteChat}
         />
 
-        {/* Holds chat windows side by side; each .main is 1/3 of this container. */}
+        {/* Holds chat windows side by side; each .main is 1/3 of this
+            container. --chat-scale is the Settings slider's chat text size,
+            read by .messages in globals.css. */}
         <div className="windows">
           <div
             className="main"
@@ -767,6 +796,8 @@ export default function Chat() {
         model={model ?? ""}
         models={models}
         onModelChange={handleModelChange}
+        fontScale={fontScale}
+        onFontScaleChange={handleFontScaleChange}
         connected={connected}
         onTest={handleTest}
         testing={testing}

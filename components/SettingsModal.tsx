@@ -1,7 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { DEFAULT_BASE_URL } from "@/lib/llm";
+import {
+  DEFAULT_BASE_URL,
+  FONT_SCALE_DEFAULT,
+  FONT_SCALE_MAX,
+  FONT_SCALE_MIN,
+} from "@/lib/llm";
 
 interface Props {
   open: boolean;
@@ -11,6 +16,10 @@ interface Props {
   model: string;
   models: string[];
   onModelChange: (model: string) => void;
+  // Chat text size as a multiplier of the default: the slider reports percent,
+  // and the reset button sends FONT_SCALE_DEFAULT back.
+  fontScale: number;
+  onFontScaleChange: (scale: number) => void;
   connected: "ok" | "err" | null;
   onTest: () => Promise<void>;
   testing: boolean;
@@ -25,6 +34,8 @@ export default function SettingsModal({
   model,
   models,
   onModelChange,
+  fontScale,
+  onFontScaleChange,
   connected,
   onTest,
   testing,
@@ -102,6 +113,30 @@ export default function SettingsModal({
                 ? "○ Could not connect"
                 : "Set a URL and test."}
           </div>
+
+          <div className="field">
+            <label htmlFor="fontScale">
+              {`Chat text size — ${Math.round(fontScale * 100)}%`}
+            </label>
+            <input
+              id="fontScale"
+              type="range"
+              min={`${FONT_SCALE_MIN * 100}`}
+              max={`${FONT_SCALE_MAX * 100}`}
+              step="5"
+              value={`${Math.round(fontScale * 100)}`}
+              onChange={(e) =>
+                onFontScaleChange(Number(e.target.value) / 100)}
+            />
+          </div>
+
+          <button
+            className="btn"
+            onClick={() => onFontScaleChange(FONT_SCALE_DEFAULT)}
+            aria-label="Reset chat text size to the default"
+          >
+            ↺ Default size
+          </button>
 
           <div className="divider" />
 
