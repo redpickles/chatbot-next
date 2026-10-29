@@ -715,12 +715,14 @@ textarea {
 
 /* Scrollbars */
 .messages::-webkit-scrollbar,
-.composer textarea::-webkit-scrollbar {
+.composer textarea::-webkit-scrollbar,
+.modal-body::-webkit-scrollbar {
   width: 10px;
 }
 
 .messages::-webkit-scrollbar-thumb,
-.composer textarea::-webkit-scrollbar-thumb {
+.composer textarea::-webkit-scrollbar-thumb,
+.modal-body::-webkit-scrollbar-thumb {
   background: var(--border);
   border-radius: 8px;
 }
@@ -736,9 +738,20 @@ textarea {
   padding: 24px;
 }
 
+/* If the settings content ever grows taller than the screen, the modal
+   clamps to the space the overlay has left (100vh minus its 24px padding
+   per side; a percent max-height would not clamp, an over-tall grid item
+   just grows its implicit row and overflows) and .modal-body takes a
+   themed scrollbar — overflow-y: auto only shows one when content truly
+   overflows, so the usual fit stays scrollbar-free. The header never
+   shrinks, so the ✕ (and clicking the overlay) is always reachable even
+   when everything below it has to scroll. */
 .modal {
   width: 100%;
   max-width: 460px;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -752,6 +765,7 @@ textarea {
   justify-content: space-between;
   padding: 16px 18px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .modal-header h2 {
@@ -777,6 +791,8 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .field {
