@@ -259,39 +259,23 @@ textarea {
 
 .msg {
   display: flex;
-  gap: 12px;
+  /* No gap any more: the avatar chip that used to sit beside the bubble was
+     dropped, so the row has a single child and stretches it edge to edge. */
   max-width: 820px;
   width: 100%;
   margin: 0 auto;
 }
 
-.msg .avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  font-size: 14px;
-  font-weight: 700;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-}
-
-.msg.user .avatar {
-  background: var(--user-bubble);
-  border-color: transparent;
-}
-
-.msg.assistant .avatar {
-  background: var(--accent);
-  border-color: transparent;
-  color: #fff;
-}
-
+/* The "You"/"AI" avatar chips were dropped at the user's request: the bubbles
+   alone carry the conversation (the user's are tinted, the AI's are markdown),
+   so nothing but the bubble is rendered inside a .msg row now — see Message.tsx,
+   which no longer emits an .avatar. The .msg.user/.msg.assistant/.msg.error
+   classes still identify the speaker for the rules below. */
 .msg .bubble {
   padding: 10px 14px;
-  border-radius: var(--radius);
+  /* Speech-bubble look at the user's request: the corner the thread starts
+     from (top-left) is square, the other three keep the default radius. */
+  border-radius: 0 var(--radius) var(--radius) var(--radius);
   background: var(--panel);
   border: 1px solid var(--border);
   line-height: 1.55;
@@ -301,8 +285,11 @@ textarea {
      it as wide as its longest unbreakable line (a <pre> code block), which
      pushes the bubble past the chat window and grows a horizontal scroll
      bar. With min-width: 0 it fits the window and code blocks scroll
-     sideways inside their own box instead. */
+     sideways inside their own box instead. flex: 1 then stretches this lone
+     child across the row, which is how a bubble spans the window's full width
+     (the avatar that used to sit beside it is gone). */
   min-width: 0;
+  flex: 1;
 }
 
 /* Attached pictures sit under the line of text that named them. Both max-

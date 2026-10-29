@@ -9,14 +9,9 @@ interface Props {
   thinking?: boolean;
 }
 
-const roleLabels: Record<MessageType["role"], string> = {
-  system: "sys",
-  user: "You",
-  assistant: "AI",
-};
-
-// Placeholder shown in an assistant reply that hasn't started yet: reasoning
-// models pulse "Thinking...", anything else counts dots up to "...".
+// No role chips: the user asked for bubbles only, so the speaker is told by
+// the bubble itself (the user's are tinted --user-bubble, an assistant's is
+// markdown, an error is red) — and the .msg <role> class still says who spoke.
 const thinkingPlaceholder = <span className="thinking">Thinking...</span>;
 const waitingPlaceholder = <span className="waiting">...</span>;
 
@@ -41,7 +36,6 @@ export default function Message({ message, waiting, thinking }: Props) {
 
   return (
     <div className={`msg ${role}${isError ? " error" : ""}`}>
-      <div className="avatar">{roleLabels[role]}</div>
       {/* Attached pictures render under the line of text that named them, so
           the bubble reads the way the user composed it. The data URLs are
           ours (re-encoded client-side), never markup from the model, so no
