@@ -17,7 +17,13 @@ export const STORAGE_KEYS = {
   baseUrl: "chatbox.base_url",
   model: "chatbox.model",
   fontScale: "chatbox.font_scale",
+  thinking: "chatbox.thinking",
 } as const;
+
+// Thinking mode (the lightbulb next to Send): asking for it is what makes
+// reasoning models reason, so it starts enabled — a server that cannot be
+// told to think just ignores or bounces the knob (see app/api/chat).
+export const THINKING_DEFAULT = true;
 
 // Chat text size as a multiplier of the default (1 = as the stylesheet is
 // written). Range is deliberately narrow: much below 0.7 is unreadable, much
@@ -81,6 +87,19 @@ export function loadFontScale(): number {
 export function saveFontScale(scale: number): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(STORAGE_KEYS.fontScale, String(clampFontScale(scale)));
+}
+
+// Thinking mode is a boolean, so it is stored as "1"/"0" and only an absent
+// key means the default; anything but "0" counts as on.
+export function loadThinking(): boolean {
+  if (typeof window === "undefined") return THINKING_DEFAULT;
+  const raw = window.localStorage.getItem(STORAGE_KEYS.thinking);
+  return raw === null ? THINKING_DEFAULT : raw !== "0";
+}
+
+export function saveThinking(thinking: boolean): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STORAGE_KEYS.thinking, thinking ? "1" : "0");
 }
 
 // A saved conversation.

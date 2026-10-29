@@ -11,6 +11,10 @@ interface ChatRequest {
   messages: Message[];
   baseUrl: string;
   model?: string;
+  // The composer's lightbulb: ask the upstream server to reason (true) or
+  // explicitly not to (false). Absent = nothing to say, so the request keeps
+  // its plain shape.
+  thinking?: boolean;
 }
 
 // Parse an OpenAI-style SSE stream and yield only the text content deltas.
@@ -58,6 +62,17 @@ async function* streamContent(
   }
 }
 
+// Servers disagree on how thinking is asked for, and strict ones reject a knob
+// they do not know: Ollama's OpenAI-compatible endpoint takes a top-level
+// `think`, vLLM/Qwen-style servers a chat_template_kwargs enable_thinking,
+// OpenAI-style validators answer 400 for both. So the knobs go over together
+// and, if the server bounces that request, the SAME request is replayed without
+// them (the turn still streams) — and the (base URL, model) pair is remembered
+// so a server that cannot be told later stops paying that extra round trip per
+// message. A server that ignores the knobs still streams its own reasoning,
+// which the Thinking… indicator shows just as well.
+const thinkingRejected = new Set<string>();
+
 export async function POST(request: Request) {
   let body: ChatRequest;
   try {
@@ -66,13 +81,17 @@ export async function POST(request: Request) {
     return new Response("Invalid request body", { status: 400 });
   }
 
-  const { messages, baseUrl, model } = body;
+  const { messages, baseUrl, model, thinking } = body;
 
   if (!baseUrl || !Array.isArray(messages) || messages.length === 0) {
     return new Response("Missing messages or base URL", { status: 400 });
   }
 
   const endpoint = chatUrl(baseUrl);
+  // Keyed by base URL AND model: a server that refuses the knobs for one model
+  // still has to be asked about them for another.
+  const key = `${baseUrl} ${model ?? ""}`;
+  const askThinking = thinking !== undefined && !thinkingRejected.has(key);
 
   // Vision-capable OpenAI-compatible servers want pictures as content PARTS,
   // so the multimodal form is built here and only here: storage, the UI and
@@ -90,16 +109,48 @@ export async function POST(request: Request) {
       : { role: m.role, content: m.content },
   );
 
-  try {
-    const upstream = await fetch(endpoint, {
+  // One POST upstream, with or without the thinking knobs — the retry below
+  // replays exactly the same request without them, so only the knobs differ.
+  const askUpstream = (
+    withThinking: boolean,
+  ): Promise<Response> =>
+    fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: model || undefined,
         messages: outbound,
         stream: true,
+        ...(withThinking
+          ? { think: thinking, chat_template_kwargs: { enable_thinking: thinking } }
+          : {}),
       }),
     });
+
+  try {
+    let upstream = await askUpstream(askThinking);
+
+    // A rejected knob request must never lose the turn: replay it plain and
+    // remember that this server cannot be told, so the user's next message
+    // goes over in one request again.
+    if (!upstream.ok && askThinking) {
+      const detail = await upstream.text().catch(() => "");
+      const plain = await askUpstream(false);
+      if (plain.ok && plain.body) {
+        thinkingRejected.add(key);
+        upstream = plain;
+      } else {
+        return new Response(
+          // The knob-rejection text is the useful one: it usually names the
+          // parameter the server complained about.
+          detail || `Local LLM responded with status ${upstream.status}`,
+          {
+            status: upstream.status,
+            headers: { "Content-Type": "text/plain" },
+          },
+        );
+      }
+    }
 
     if (!upstream.ok || !upstream.body) {
       const detail = await upstream.text().catch(() => "");

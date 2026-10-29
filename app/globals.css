@@ -525,16 +525,23 @@ textarea {
   border-color: var(--accent);
 }
 
-/* Send button overlays the composer box's bottom-right corner (the mockup the
-   user supplied): a dark pill with a paper-plane outline + "Send", positioned
-   against .composer-inner, which hugs the textarea, so right/bottom 14px
-   floats it 14px inside from the textarea's corner. Being out of the flex
-   flow also makes the textarea the full inner width. DOM order (button after
-   textarea) paints it on top. */
-.send-btn {
+/* The send pill and the thinking bulb float over the composer box's bottom-
+   right corner (the mockup the user supplied): one flex row pinned against
+   .composer-inner, which hugs the textarea, so right/bottom 14px puts the
+   pill 14px inside the textarea's corner and the bulb right before it, with
+   the two centred on each other whatever the pill's width turns out to be.
+   Being out of the flex flow also makes the textarea the full inner width,
+   and DOM order (the row after the textarea) paints it on top. */
+.composer-actions {
   position: absolute;
   right: 14px;
   bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.send-btn {
   border: 1px solid var(--border);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
@@ -563,6 +570,54 @@ textarea {
 .send-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* The lightbulb just before the send pill: it toggles thinking mode, so it is
+   a square like the + control rather than a pill, and it reads as a control on
+   its own. Two states: thinking on is the accent-coloured bulb with its rays
+   drawn; off is the plain outline bulb with the rays hidden (the rays stay in
+   the markup so clicking never re-renders the icon). No disabled state —
+   turning thinking on/off is always allowed, even mid-stream. */
+.think-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.think-btn.on {
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.think-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Same 24-unit grid as the bulb markup (a circle + three base lines + rays),
+   with the rays invisible until thinking is on. display on an SVG child is
+   how the toggle hides them without touching the DOM. */
+.think-btn svg {
+  display: block;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.think-btn .think-rays {
+  display: none;
+}
+
+.think-btn.on .think-rays {
+  display: block;
 }
 
 /* Attach: a + pill mirrors the send pill at the box's bottom-left corner. The

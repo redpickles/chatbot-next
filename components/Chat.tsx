@@ -9,14 +9,17 @@ import WindowPicker from "./WindowPicker";
 import {
   DEFAULT_BASE_URL,
   FONT_SCALE_DEFAULT,
+  THINKING_DEFAULT,
   loadBaseUrl,
   loadLegacyChats,
   loadFontScale,
   loadModel,
+  loadThinking,
   Message as MessageType,
   saveBaseUrl,
   saveFontScale,
   saveModel,
+  saveThinking,
   clearLegacyChats,
   clampFontScale,
   type Chat,
@@ -42,6 +45,31 @@ const sendButtonLabel = (
       <path d="M16 8 L2 9" />
     </svg>
     Send
+  </>
+);
+
+// Lightbulb just before the send pill: it toggles thinking mode (thinkMode
+// state below, carried to app/api/chat as `thinking`). Drawn like the send
+// plane in a 24-unit grid — a round globe over a base of three shrinking lines,
+// plus rays that only globals.css paints while thinking is on, so one static
+// fragment serves all three composers and the two states are pure CSS. The
+// drawing is centred by its INK, not its box (rays top y=3, base bottom y=20.9
+// vs the grid's 0..24; x 2.2..21.8): the "+"/attach square earlier showed that
+// what matters is where the strokes sit for the eye, and every stroke plus its
+// 1.6 round cap stays inside the viewBox, so nothing clips at 15px.
+const thinkButtonLabel = (
+  <>
+    <svg
+      className="think-ico"
+      viewBox="0 0 24 24"
+      width="15"
+      height="15"
+      aria-hidden="true"
+    >
+      <circle className="think-globe" cx="12" cy="11" r="5" />
+      <path className="think-base" d="M9.7 17.3H14.3M10.5 19.1H13.5M11.2 20.9H12.8" />
+      <path className="think-rays" d="M12 3V4.7M4.6 6.1L6.3 7.8M19.4 6.1L17.7 7.8M2.2 11H3.9M21.8 11H20.1" />
+    </svg>
   </>
 );
 
@@ -165,6 +193,11 @@ export default function Chat() {
   // written to the page as --chat-scale on the root element so .messages in
   // globals.css can scale the chat text (and only the chat text) with it.
   const [fontScale, setFontScale] = useState(FONT_SCALE_DEFAULT);
+  // Thinking mode (the lightbulb beside every send button): asking for it is
+  // what makes reasoning models reason. Global, like the model and base URL,
+  // so all three bulbs always agree and the click of any one of them flips
+  // the whole app.
+  const [thinkMode, setThinkMode] = useState(THINKING_DEFAULT);
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -236,6 +269,7 @@ export default function Chat() {
     setBaseUrl(loadBaseUrl());
     setModel(loadModel());
     setFontScale(loadFontScale());
+    setThinkMode(loadThinking());
 
     const legacy = loadLegacyChats();
     fetch("/api/chats")
@@ -278,6 +312,9 @@ export default function Chat() {
   useEffect(() => {
     saveFontScale(fontScale);
   }, [fontScale]);
+  useEffect(() => {
+    saveThinking(thinkMode);
+  }, [thinkMode]);
   // The slider's value reaches the page as a CSS custom property: React's
   // style attribute is typed without custom properties, so it is set on the
   // root element here and `.messages` in globals.css scales bubbles with it.
@@ -423,6 +460,8 @@ export default function Chat() {
           messages: upcomingMessages,
           baseUrl,
           model: model || undefined,
+          // The lightbulb: ask the server to reason (or explicitly not to).
+          thinking: thinkMode,
         }),
       });
 
@@ -479,7 +518,7 @@ export default function Chat() {
       setStreamingChatId(null);
       inputRef.current?.focus();
     }
-  }, [baseUrl, model]);
+  }, [baseUrl, model, thinkMode]);
 
   const sendMessage = useCallback(async () => {
     const text = input.trim();
@@ -847,6 +886,22 @@ export default function Chat() {
     }
   }, [sideDrafts, sideAttachments, sideMessages[0], sideMessages[1]]);
 
+  // The lightbulb that sits just before every send button. One function (not a
+  // shared fragment) so each composer renders its own element: clicking it
+  // flips the app-wide thinking mode, which runStream carries to the server.
+  // The on/off look is CSS (.think-btn.on), and the title is what says it back
+  // to the user, since the icon alone cannot show which of the two it is.
+  const thinkButton = (
+    <button
+      className={thinkMode ? "think-btn on" : "think-btn"}
+      onClick={() => setThinkMode((v) => !v)}
+      title={thinkMode ? "Thinking is on — click to turn it off" : "Thinking is off — click to turn it on"}
+      aria-label="Toggle thinking mode"
+    >
+      {thinkButtonLabel}
+    </button>
+  );
+
   // A side window for one slot: always rendered so each slot keeps its exact
   // third of .windows (the chooser's 1/2/3 line up with the slots), showing
   // the slot's chat messages — nothing visible when the slot is empty.
@@ -914,16 +969,19 @@ export default function Chat() {
                 }}
                 disabled={isStreaming || picker !== null}
               />
-              <button
-                className="send-btn"
-                onClick={() => sendToSide(slot, chatId)}
-                disabled={
-                  isStreaming || picker !== null || (!sideDrafts[slot].trim() && !sideAttachments[slot].length)
-                }
-                aria-label="Send message in this window"
-              >
-                {sendButtonLabel}
-              </button>
+              <div className="composer-actions">
+                {thinkButton}
+                <button
+                  className="send-btn"
+                  onClick={() => sendToSide(slot, chatId)}
+                  disabled={
+                    isStreaming || picker !== null || (!sideDrafts[slot].trim() && !sideAttachments[slot].length)
+                  }
+                  aria-label="Send message in this window"
+                >
+                  {sendButtonLabel}
+                </button>
+              </div>
               <div className="attach-btn">
                 <svg className="attach-ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2V14M2 8H14" /></svg>
                 <input
@@ -1039,14 +1097,17 @@ export default function Chat() {
                   onKeyDown={handleKeyDown}
                   disabled={isStreaming || picker !== null}
                 />
-                <button
-                  className="send-btn"
-                  onClick={sendMessage}
-                  disabled={isStreaming || picker !== null || (!input.trim() && !attachments.length)}
-                  aria-label="Send"
-                >
-                  {sendButtonLabel}
-                </button>
+                <div className="composer-actions">
+                  {thinkButton}
+                  <button
+                    className="send-btn"
+                    onClick={sendMessage}
+                    disabled={isStreaming || picker !== null || (!input.trim() && !attachments.length)}
+                    aria-label="Send"
+                  >
+                    {sendButtonLabel}
+                  </button>
+                </div>
                 <div className="attach-btn">
                   <svg className="attach-ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2V14M2 8H14" /></svg>
                   <input
