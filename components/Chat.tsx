@@ -9,17 +9,21 @@ import WindowPicker from "./WindowPicker";
 import {
   DEFAULT_BASE_URL,
   loadBaseUrl,
+  loadLegacyChats,
   loadModel,
-  loadChats,
   Message as MessageType,
   saveBaseUrl,
-  saveChats,
   saveModel,
+  clearLegacyChats,
   type Chat,
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
 const appVersion = "0.1.0.2";
+
+// Deep-dive answer cap, carried in the prompt: local models get no stronger
+// lever than this, and it keeps a dive readable inside its side window.
+const diveWordLimit = 500;
 
 // The proxy marks reasoning deltas with this NUL byte (see app/api/chat); it
 // is never part of model text, so it only drives the waiting indicator.
@@ -32,7 +36,9 @@ export default function Chat() {
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
-  const [composerFocused, setComposerFocused] = useState(false);
+  // 0 = main composer, 1/2 = side composer (slot + 1): which textarea gets the
+  // accent "focused" border — the last one the user typed in.
+  const [focusedComposer, setFocusedComposer] = useState<number | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   // Whether the model is currently streaming reasoning deltas: that's what
   // makes the waiting reply bubble show "Thinking..." instead of dots.
@@ -45,10 +51,9 @@ export default function Chat() {
   // clipboard action was blocked by the browser.
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; text: string } | null>(null);
   const [menuNote, setMenuNote] = useState<string | null>(null);
-  // Side (deep-dive) windows: chat ids for the two slots right of main —
-  // null = window empty. In-memory only: the dive chats save and list
-  // normally, but which side window they sat in resets on reload.
-  const [sideWindows, setSideWindows] = useState<(string | null)[]>([null, null]);
+  // Draft text per side composer (window 2 and 3): each side window has its
+  // own message box so the dive reply can be discussed there.
+  const [sideDrafts, setSideDrafts] = useState<string[]>(["", ""]);
   // Open deep-dive chooser (see WindowPicker + the keyboard listener below):
   // the text to send, plus note = feedback shown after an unselectable key.
   const [picker, setPicker] = useState<{ text: string; note: string | null } | null>(null);
@@ -56,21 +61,72 @@ export default function Chat() {
   // waiting/"Thinking…" flags while the reply hasn't started (deep dives
   // stream in a side window, not the main one).
   const [streamingChatId, setStreamingChatId] = useState<string | null>(null);
+  // Whether the load below has filled the chat list in yet: until it has, the
+  // persist effect must not post a list that could erase chat files.
+  const [loaded, setLoaded] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Load saved config on mount.
+  // Hand the chat list to the server, which stores it as files under
+  // data/storage/ (one file per top-level chat, plus its deep dives).
+  const pushChats = (list: Chat[]) =>
+    fetch("/api/chats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chats: list }),
+    });
+
+  // Union of two chat lists by id, keeping whichever copy has more messages:
+  // used when chats saved in localStorage meet chats already on disk.
+  const mergeChats = (a: Chat[], b: Chat[]): Chat[] => {
+    const byId = new Map<string, Chat>();
+    for (const c of [...a, ...b]) {
+      const kept = byId.get(c.id);
+      if (!kept || c.messages.length > kept.messages.length) byId.set(c.id, c);
+    }
+    return [...byId.values()].sort((x, y) => y.createdAt - x.createdAt);
+  };
+
+  // Load saved config on mount. Chats now come from the server's data/storage
+  // files; chats still sitting under the old localStorage key are written into
+  // those files once and the key is dropped, so this migration never repeats.
   useEffect(() => {
     setBaseUrl(loadBaseUrl());
     setModel(loadModel());
-    setChats(loadChats());
+
+    const legacy = loadLegacyChats();
+    fetch("/api/chats")
+      .then(async (res) => {
+        const data = (await res.json()) as { chats?: Chat[] };
+        const merged = mergeChats(data.chats ?? [], legacy);
+        setChats(merged);
+        setLoaded(true);
+        if (legacy.length === 0) return;
+        // Forget the localStorage copy only once the server has accepted the
+        // migrated chats, so a failed write cannot lose them.
+        pushChats(merged)
+          .then(async (res) => {
+            const ok = ((await res.json()) as { ok?: boolean }).ok === true;
+            if (ok) clearLegacyChats();
+          })
+          .catch(() => undefined);
+      })
+      .catch(() => {
+        // The folder could not be read: keep whatever localStorage had in
+        // memory and stay unloaded, so nothing is posted that could delete
+        // the chat files.
+        setChats(legacy);
+      });
   }, []);
 
-  // Persist chats and settings whenever they change.
+  // Persist chats whenever they change — but only once the load above has
+  // filled them in, so mounting cannot post an empty list that would erase
+  // every chat file.
   useEffect(() => {
-    saveChats(chats);
-  }, [chats]);
+    if (!loaded) return;
+    void pushChats(chats).catch(() => undefined);
+  }, [chats, loaded]);
   useEffect(() => {
     saveBaseUrl(baseUrl);
   }, [baseUrl]);
@@ -103,6 +159,17 @@ export default function Chat() {
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
   const messages = activeChat?.messages ?? [];
+
+  // Deep dives live inside the chat they were started from (they carry their
+  // parent's id and their side-window slot), so the sidebar lists only the
+  // top-level chats and this chat's side windows are read back from the saved
+  // chats — reopen the chat later and the dives are exactly where left off.
+  const sidebarChats = chats.filter((c) => !c.parentChatId);
+  const sideWindows = [0, 1].map((slot) =>
+    chats.find(
+      (c) => c.parentChatId === activeChatId && c.sideSlot === slot,
+    )?.id ?? null,
+  );
 
   // Scroll to the bottom whenever messages change.
   useEffect(() => {
@@ -143,8 +210,12 @@ export default function Chat() {
     setActiveChatId(id);
   }, []);
 
+  // Deleting a chat also drops the deep dives inside it: they are hidden from
+  // the sidebar, so nothing else could ever reach (or save space for) them.
   const handleDeleteChat = useCallback((id: string) => {
-    setChats((prev) => prev.filter((c) => c.id !== id));
+    setChats((prev) =>
+      prev.filter((c) => c.id !== id && c.parentChatId !== id),
+    );
     setActiveChatId((prev) => (prev === id ? null : prev));
   }, []);
 
@@ -285,7 +356,7 @@ export default function Chat() {
     // keydown is the app's own "user is composing" signal — that drives the
     // accent border via a class (see globals.css). DOM :focus churns while
     // the right-click menu is used, so it can't drive the border.
-    setComposerFocused(true);
+    setFocusedComposer(0);
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
@@ -409,34 +480,73 @@ export default function Chat() {
       setMenuNote("A reply is still streaming — deep dive once it finishes.");
       return;
     }
+    // A dive is filed inside the chat you are reading, so there has to be one.
+    if (!activeChatId) {
+      setMenuNote("Open a chat first — a deep dive is kept inside a chat.");
+      return;
+    }
     setContextMenu(null);
     setPicker({ text, note: null });
-  }, [contextMenu, isStreaming]);
+  }, [activeChatId, contextMenu, isStreaming]);
 
-  // Fire the dive into side window slotIndex 0/1 (windows 2 and 3): a fresh
-  // chat carrying the current chat's messages as context, then asking the
-  // model to explore the chosen text in depth. An occupied slot is replaced —
-  // the replaced chat stays reachable from the sidebar.
+  // Fire the dive into this chat's side window slotIndex 0/1 (windows 2 and 3)
+  // and save it as a child of the chat it came from: a fresh chat carrying the
+  // current chat's messages as context, asking the model to explore the chosen
+  // text in depth. A slot that already holds a dive is replaced outright — the
+  // superseded chat is deleted, because it was only reachable from that slot.
   const deepDiveToSlot = useCallback((slotIndex: number, text: string) => {
     if (isStreaming) return;
+    // The dive is filed under the chat you are reading, so there must be one
+    // (right-clicking a chat that has no messages leaves nothing to dive into).
+    const parentId = activeChatId;
+    if (!parentId) return;
     const diveRequest: MessageType = {
       role: "user",
-      content: `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat.`,
+      content: `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`,
     };
     const context = activeChat?.messages ?? [];
     const newChat: Chat = {
       id: crypto.randomUUID(),
       title: `Deep dive: ${text.slice(0, 40)}`,
+      parentChatId: parentId,
+      sideSlot: slotIndex,
       // The dive request itself is a message so the side window shows what was
       // asked, while the fetch additionally carries the current chat as
       // context (see upcomingMessages below).
       messages: [diveRequest],
       createdAt: Date.now(),
     };
-    setChats((prev) => [newChat, ...prev]);
-    setSideWindows((prev) => prev.map((id, i) => (i === slotIndex ? newChat.id : id)));
+    // Replace this parent's occupant of the slot (its earlier dive): dropped
+    // from the saved chats entirely, so nothing invisible piles up.
+    setChats((prev) => [
+      newChat,
+      ...prev.filter(
+        (c) =>
+          !(c.parentChatId === parentId && c.sideSlot === slotIndex),
+      ),
+    ]);
+    // A replaced slot starts with a clean draft.
+    setSideDrafts((prev) => prev.map((d, i) => (i === slotIndex ? "" : d)));
     void runStream(newChat.id, [...context, diveRequest]);
   }, [chats, activeChatId, isStreaming, runStream]);
+
+  // Send the side composer's draft into the chat that owns this slot (window
+  // slot+2): appends the user turn, clears the draft, streams the reply into
+  // that window. The dive chat is already seeded, so no title logic here.
+  const sendToSide = useCallback((slot: number, chatId: string) => {
+    if (isStreaming) return;
+    const text = (sideDrafts[slot] ?? "").trim();
+    if (!text) return;
+    const chat = chats.find((c) => c.id === chatId);
+    if (!chat) return;
+    const userMessage: MessageType = { role: "user", content: text };
+    const upcomingMessages = [...chat.messages, userMessage];
+    setChats((prev) =>
+      prev.map((c) => (c.id === chatId ? { ...c, messages: upcomingMessages } : c)),
+    );
+    setSideDrafts((prev) => prev.map((d, i) => (i === slot ? "" : d)));
+    void runStream(chatId, upcomingMessages);
+  }, [sideDrafts, isStreaming, chats, runStream]);
 
   // The chooser is picked by keyboard on the document, not the textarea:
   // while the chooser is open the composer is disabled so keys never type.
@@ -503,6 +613,43 @@ export default function Chat() {
           {/* Scroll marker, like messagesEndRef in the main window. */}
           <div />
         </div>
+
+        {/* Side windows with a chat get their own message box + send button so
+            the dive reply can be replied to and discussed in this window.
+            Empty slots stay blank (just the third's space for the chooser). */}
+        {chatId ? (
+          <div className="composer">
+            <div className="composer-inner">
+              <textarea
+                className={focusedComposer === slot + 1 ? "focused" : undefined}
+                placeholder="Reply in this window… (Enter to send)"
+                value={sideDrafts[slot]}
+                onChange={(e) => {
+                  resizeComposer(e.target);
+                  setSideDrafts((prev) =>
+                    prev.map((d, i) => (i === slot ? e.target.value : d)),
+                  );
+                }}
+                onKeyDown={(e) => {
+                  setFocusedComposer(slot + 1);
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendToSide(slot, chatId);
+                  }
+                }}
+                disabled={isStreaming || picker !== null}
+              />
+              <button
+                className="send-btn"
+                onClick={() => sendToSide(slot, chatId)}
+                disabled={isStreaming || picker !== null || !sideDrafts[slot].trim()}
+                aria-label="Send message in this window"
+              >
+                ➤
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   };
@@ -536,7 +683,7 @@ export default function Chat() {
       {/* Body row: sidebar + chat-container */}
       <div className="body">
         <ChatList
-          chats={chats}
+          chats={sidebarChats}
           activeChatId={activeChatId}
           onSelect={handleSelectChat}
           onNew={handleNewChat}
@@ -580,7 +727,7 @@ export default function Chat() {
               <div className="composer-inner">
                 <textarea
                   ref={inputRef}
-                  className={composerFocused ? "focused" : undefined}
+                  className={focusedComposer === 0 ? "focused" : undefined}
                   placeholder="Send a message… (Enter to send, Shift+Enter for newline)"
                   value={input}
                   onChange={autoResize}

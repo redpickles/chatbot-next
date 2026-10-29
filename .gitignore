@@ -25,6 +25,9 @@ yarn-error.log*
 # local env files
 .env*.local
 
+# saved conversations (one gzipped JSON file per chat, see lib/storage.ts)
+/data/storage
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

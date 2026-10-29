@@ -11,11 +11,12 @@ browser CORS issues.
 - Configurable base URL — works with Ollama, LM Studio, vLLM, llama.cpp, etc.
 - Automatic model listing from your server
 - Base URL & model saved in your browser (localStorage)
-- Multiple conversations, also saved in your browser (nothing stored on a server)
+- Multiple conversations, saved in `data/storage/`: one gzipped JSON file per conversation, and a file also holds the deep dives filed inside that conversation (the folder is created on demand and git-ignored). The first time a page loads, conversations still sitting under the browser's old localStorage key are moved into those files.
 - Server-side proxy to avoid CORS on local servers
 - Assistant replies rendered as sanitized markdown (GitHub-flavored)
 - Right-click in a chat window opens an app context menu (Copy / Paste / Deep dive)
-- Deep dive: right-click with some text highlighted, choose "Deep dive", then press 2 or 3 on the keyboard to pick a chat window — the numbers 1/2/3 overlay every window third while you choose (Esc cancels). The dive opens in a fresh chat window (up to three, each 1/3 of the row) that carries the current chat as context and asks the model to explore the chosen text in depth; the main window can't be replaced, occupied side windows are replaced with fresh ones
+- Deep dive: right-click with some text highlighted, choose "Deep dive", then press 2 or 3 on the keyboard to pick a chat window — the numbers 1/2/3 overlay every window third while you choose (Esc cancels; "1" only shows a note, since the main window can't be replaced). The dive runs in that side window as its own conversation that carries the current chat as context and asks the model to explore the chosen text in depth **in under 500 words** (the cap also appears in the dive's own message, so follow-up turns in that window keep to it). Side windows have their own message box + send button, so you can reply and keep discussing the dive right there — the main window's conversation is untouched.
+- Deep dives stay inside the chat they came from: they are **not** listed in the sidebar, they are saved along with that chat, and reopening it later (even after closing the tab) puts every dive back in the same side window with its full thread. Choosing a window that already holds a dive replaces — and deletes — the earlier one, and deleting a chat also deletes the dives inside it. Each chat has its own pair of side windows.
 
 ## Requirements
 
@@ -80,10 +81,11 @@ npm start
   browser. Reasoning deltas (`reasoning` / `reasoning_content` from thinking
   models) never show as text: they become the bubble's "Thinking…" indicator.
 - `app/api/models/route.ts` — lists available models from `/v1/models`.
-- `components/Chat.tsx` — the chat UI, conversation management, and streaming logic (client-side).
+- `app/api/chats/route.ts` + `lib/storage.ts` — where conversations live on disk: `GET` hands the saved chats back (flattened, a dive still tagged with its parent + slot) and `POST` writes them out again as one gzipped JSON file per top-level chat, each file also holding that chat's deep dives. Files sit under `data/storage/` (created when needed), are named `<chat-id>.json.gz`, and are written atomically; a file for a chat the browser no longer has is deleted, which is how replacing a window or deleting a chat reclaims space. Only chat ids matching a safe pattern are ever used as file names.
+- `components/Chat.tsx` — the chat UI, conversation management, and streaming logic (client-side). Chats are read from and written back through `/api/chats` (the browser cannot touch `data/storage/` itself), and a chats-only-once guard means the first load never posts an empty list that would erase the files; a copy still sitting in localStorage is migrated into those files on the first load. Deep dives are saved as chats carrying `parentChatId` + `sideSlot`, so the sidebar gets only the parent chats and each open chat's two side windows are looked up from the saved chats — that is what makes a dive come back where it left off when you reopen the chat. Replacing a window drops the superseded dive from storage, and deleting a chat drops its dives.
 - `components/ChatList.tsx` — sidebar: new/select/delete chats.
 - `components/ContextMenu.tsx` — right-click menu over the chat window: Copy puts the **highlighted (selected) text** (or the whole bubble if nothing is selected) onto the clipboard; Paste appends the clipboard to the message box. Menu clicks never flicker the composer's accent border.
-- `components/WindowPicker.tsx` — deep-dive chooser overlay: big 1/2/3 watermarks over each window third plus a line prompting you to press 2 or 3 on the keyboard (Esc cancels); Chat.tsx streams the dive — the current chat's messages plus a request to explore the chosen text in depth — into a fresh chat in the chosen side window.
+- `components/WindowPicker.tsx` — deep-dive chooser overlay: big 1/2/3 watermarks over each window third plus a line prompting you to press 2 or 3 on the keyboard (Esc cancels); Chat.tsx streams the dive — the current chat's messages plus a request to explore the chosen text in depth — into a fresh chat in the chosen side window. A side window that holds a chat also gets its own composer (message box + send button) whose draft is kept per window, so follow-up turns happen inside that window's chat.
 - `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test.
 - `components/Message.tsx` / `components/Markdown.tsx` — message bubbles (with the waiting/"Thinking…" indicator while a reply hasn't started); assistant replies rendered as sanitized markdown.
 - `lib/llm.ts` — shared types, localStorage keys, and `/v1` URL helpers.
