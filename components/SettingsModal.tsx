@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   DEFAULT_BASE_URL,
   FONT_SCALE_DEFAULT,
   FONT_SCALE_MAX,
   FONT_SCALE_MIN,
 } from "@/lib/llm";
+import { SCHEMES, themeName } from "@/lib/themes";
 
 interface Props {
   open: boolean;
@@ -20,6 +21,11 @@ interface Props {
   // and the reset button sends FONT_SCALE_DEFAULT back.
   fontScale: number;
   onFontScaleChange: (scale: number) => void;
+  // Colour scheme (the Settings picker): the id of the scheme currently
+  // applied, shown in the heading and ringed in the grid; the callback a
+  // clicked cell fires, which Chat.tsx then persists and repaints with.
+  theme: string;
+  onThemeChange: (id: string) => void;
   connected: "ok" | "err" | null;
   onTest: () => Promise<void>;
   testing: boolean;
@@ -36,12 +42,34 @@ export default function SettingsModal({
   onModelChange,
   fontScale,
   onFontScaleChange,
+  theme,
+  onThemeChange,
   connected,
   onTest,
   testing,
   onClearChat,
 }: Props) {
   const [localUrl, setLocalUrl] = useState(baseUrl);
+
+  // Paint every preview cell with its OWN scheme: the vars are custom
+  // properties, which React's style attribute is typed away from (see the
+  // --chat-scale note in Chat.tsx), so they are written straight onto the
+  // cell elements here — the CSS then resolves that cell's background,
+  // window mock and name label from it, whatever scheme the app itself is
+  // using. The hook sits ABOVE the open-guard so the hook order never
+  // changes between closed and open renders (React's rules of hooks).
+  useEffect(() => {
+    if (!open) return;
+    for (const scheme of SCHEMES) {
+      for (const cell of document.querySelectorAll<HTMLButtonElement>(
+        `.scheme-cell[data-scheme="${scheme.id}"]`,
+      )) {
+        for (const [name, value] of Object.entries(scheme.vars)) {
+          cell.style.setProperty(name, value);
+        }
+      }
+    }
+  }, [open, theme]);
 
   if (!open) return null;
 
@@ -137,6 +165,32 @@ export default function SettingsModal({
           >
             ↺ Default size
           </button>
+
+          <p className="scheme-heading">{`Colour scheme — ${themeName(theme)} (click a cell to switch)`}</p>
+
+          <div className="scheme-grid">
+            {SCHEMES.map((scheme) => (
+              <button
+                key={scheme.id}
+                className={
+                  scheme.id === theme
+                    ? "scheme-cell current"
+                    : "scheme-cell"
+                }
+                data-scheme={scheme.id}
+                onClick={() => onThemeChange(scheme.id)}
+                aria-label={`Use the ${scheme.name} colour scheme`}
+              >
+                <span className="scheme-window">
+                  <span className="scheme-chip" />
+                  <span className="scheme-text-line" />
+                  <span className="scheme-muted-line" />
+                  <span className="scheme-bubble" />
+                </span>
+                <span className="scheme-name">{scheme.name}</span>
+              </button>
+            ))}
+          </div>
 
           <div className="divider" />
 

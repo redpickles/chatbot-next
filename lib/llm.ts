@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   model: "chatbox.model",
   fontScale: "chatbox.font_scale",
   thinking: "chatbox.thinking",
+  theme: "chatbox.theme",
 } as const;
 
 // Thinking mode (the lightbulb next to Send): asking for it is what makes

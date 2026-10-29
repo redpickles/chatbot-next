@@ -24,10 +24,11 @@ import {
   clampFontScale,
   type Chat,
 } from "@/lib/llm";
+import { loadTheme, saveTheme, schemeVars, THEME_DEFAULT } from "@/lib/themes";
 
 // App version shown in the top bar; bump on release.
-// Bumped for the thinking lightbulb (white when on) at the user's request.
-const appVersion = "0.1.1.8";
+// Bumped to 0.1.2.0 for the Settings colour schemes at the user's request.
+const appVersion = "0.1.2.0";
 
 // Send-button label: paper-plane outline (Feather "send" glyph coordinates)
 // + the word Send, per the user's mockup. A fragment (not a component) so the
@@ -229,6 +230,11 @@ export default function Chat() {
   // so all three bulbs always agree and the click of any one of them flips
   // the whole app.
   const [thinkMode, setThinkMode] = useState(THINKING_DEFAULT);
+  // Colour scheme (Settings picker): the id of a scheme from lib/themes.ts.
+  // Like the rest of the config it is global and remembered across launches;
+  // the effect below writes its custom properties onto the root element, so
+  // every --var in globals.css ( Settings modal included) repaints to it.
+  const [theme, setTheme] = useState(THEME_DEFAULT);
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -301,6 +307,7 @@ export default function Chat() {
     setModel(loadModel());
     setFontScale(loadFontScale());
     setThinkMode(loadThinking());
+    setTheme(loadTheme());
 
     const legacy = loadLegacyChats();
     fetch("/api/chats")
@@ -346,6 +353,9 @@ export default function Chat() {
   useEffect(() => {
     saveThinking(thinkMode);
   }, [thinkMode]);
+  useEffect(() => {
+    saveTheme(theme);
+  }, [theme]);
   // The slider's value reaches the page as a CSS custom property: React's
   // style attribute is typed without custom properties, so it is set on the
   // root element here and `.messages` in globals.css scales bubbles with it.
@@ -355,6 +365,15 @@ export default function Chat() {
       String(fontScale),
     );
   }, [fontScale]);
+  // Same route as the slider for the colour scheme: the chosen scheme is a
+  // map of custom properties, written over globals.css's :root defaults so
+  // the whole page repaints to it (THEME_DEFAULT just restates those, so the
+  // choice stays visible even before this effect runs).
+  useEffect(() => {
+    for (const [name, value] of Object.entries(schemeVars(theme))) {
+      document.documentElement.style.setProperty(name, value);
+    }
+  }, [theme]);
 
   // Fetch the model list whenever the base URL changes.
   useEffect(() => {
@@ -1201,6 +1220,8 @@ export default function Chat() {
         onModelChange={handleModelChange}
         fontScale={fontScale}
         onFontScaleChange={handleFontScaleChange}
+        theme={theme}
+        onThemeChange={setTheme}
         connected={connected}
         onTest={handleTest}
         testing={testing}
