@@ -424,11 +424,11 @@ export default function Chat() {
     const ph = el.getAttribute("placeholder");
     if (ph !== null) el.removeAttribute("placeholder");
     el.style.height = "0px";
-    // +50%: the user asked for roomier boxes, so every composer shows half
-    // again the height its exact text needs (empty = 1.5 lines, 68px). The
-    // stylesheet's max-height raises the hard cap in step (300px), so long
+    // Roominess factor: the user asked for +50%, then +25% more on top, so
+    // every composer shows 1.875x the height its exact text needs (empty =
+    // ~85px). The stylesheet's max-height moves in step (375px), so long
     // drafts keep the same text capacity — the box is just never tight.
-    const roomy = Math.min((Math.max(el.scrollHeight, 22) + 2) * 1.5, 300);
+    const roomy = Math.min((Math.max(el.scrollHeight, 22) + 2) * 1.875, 375);
     if (ph !== null) el.setAttribute("placeholder", ph);
     el.style.height = `${Math.round(roomy)}px`;
   };
