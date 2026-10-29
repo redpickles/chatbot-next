@@ -23,7 +23,7 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.5";
+const appVersion = "0.1.1.6";
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -424,9 +424,13 @@ export default function Chat() {
     const ph = el.getAttribute("placeholder");
     if (ph !== null) el.removeAttribute("placeholder");
     el.style.height = "0px";
-    const fitted = Math.min(Math.max(el.scrollHeight, 22), 200) + 2;
+    // +50%: the user asked for roomier boxes, so every composer shows half
+    // again the height its exact text needs (empty = 1.5 lines, 68px). The
+    // stylesheet's max-height raises the hard cap in step (300px), so long
+    // drafts keep the same text capacity — the box is just never tight.
+    const roomy = Math.min((Math.max(el.scrollHeight, 22) + 2) * 1.5, 300);
     if (ph !== null) el.setAttribute("placeholder", ph);
-    el.style.height = `${fitted}px`;
+    el.style.height = `${Math.round(roomy)}px`;
   };
 
   // Re-fit the composer box after its text changes (Paste sets the value
