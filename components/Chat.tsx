@@ -23,7 +23,7 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.2";
+const appVersion = "0.1.1.3";
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -32,6 +32,11 @@ const diveWordLimit = 500;
 // The proxy marks reasoning deltas with this NUL byte (see app/api/chat); it
 // is never part of model text, so it only drives the waiting indicator.
 const thinkingMarker = "\u0000";
+
+// Shared empty message list: the scroll effects below key on a window's
+// messages value, and a fresh [] literal would change that value on every
+// render, so an empty window must keep this one identity.
+const noMessages: MessageType[] = [];
 
 export default function Chat() {
   const [baseUrl, setBaseUrl] = useState<string>(DEFAULT_BASE_URL);
@@ -184,7 +189,7 @@ export default function Chat() {
   }, [baseUrl]);
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
-  const messages = activeChat?.messages ?? [];
+  const messages = activeChat?.messages ?? noMessages;
 
   // Deep dives live inside the chat they were started from (they carry their
   // parent's id and their side-window slot), so the sidebar lists only the
@@ -195,6 +200,14 @@ export default function Chat() {
     chats.find(
       (c) => c.parentChatId === activeChatId && c.sideSlot === slot,
     )?.id ?? null,
+  );
+  // Each side window's own messages: a streaming reply replaces only that
+  // window's chat object in `chats`, so the other window's messages array
+  // keeps its identity. The scroll effects key on these per window.
+  const sideMessages = [0, 1].map((slot) =>
+    chats.find(
+      (c) => c.parentChatId === activeChatId && c.sideSlot === slot,
+    )?.messages ?? noMessages,
   );
 
   // Scroll to the bottom whenever messages change.
@@ -652,14 +665,18 @@ export default function Chat() {
     if (!picker) inputRef.current?.focus();
   }, [picker]);
 
-  // Side windows keep scrolled to their newest message like main does with
-  // messagesEndRef — their .messages' last child is a scroll marker div.
+  // Scroll each side window to its newest message, like main does with
+  // messagesEndRef — each .messages' last child is a scroll marker div. One
+  // effect per window, keyed on THAT window's messages: watching `chats`
+  // instead re-ran for every window on every streamed token, which dragged
+  // the idle windows to the bottom and trapped their scroll.
   useEffect(() => {
-    for (let slot = 0; slot < 2; slot++) {
-      const container = document.querySelector(`.windows [data-slot="${slot + 2}"] .messages`);
-      container?.lastElementChild?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [chats]);
+    document.querySelector(`.windows [data-slot="2"] .messages`)?.lastElementChild?.scrollIntoView({behavior: "smooth"});
+  }, [sideMessages[0]]);
+
+  useEffect(() => {
+    document.querySelector(`.windows [data-slot="3"] .messages`)?.lastElementChild?.scrollIntoView({behavior: "smooth"});
+  }, [sideMessages[1]]);
 
   // A side window for one slot: always rendered so each slot keeps its exact
   // third of .windows (the chooser's 1/2/3 line up with the slots), showing
