@@ -574,8 +574,8 @@ textarea {
 
 /* The lightbulb just before the send pill: it toggles thinking mode, so it is
    a square like the + control rather than a pill, and it reads as a control on
-   its own. Two states: thinking on is the accent-coloured bulb with its rays
-   drawn; off is the plain outline bulb with the rays hidden (the rays stay in
+   its own. Two states: thinking on is the white (lit) bulb with its rays drawn;
+   off is the plain muted outline bulb with the rays hidden (the rays stay in
    the markup so clicking never re-renders the icon). No disabled state —
    turning thinking on/off is always allowed, even mid-stream. */
 .think-btn {
@@ -591,8 +591,12 @@ textarea {
   transition: background 0.15s ease;
 }
 
+/* On = lit: the bulb is white rather than the accent blue (the user's choice),
+   so it reads as a lamp that is actually glowing against the sheet; the brighter
+   fill is what makes the square itself look lit. currentColor then puts the same
+   white on the globe, base and rays. */
 .think-btn.on {
-  color: var(--accent);
+  color: #fff;
   background: rgba(255, 255, 255, 0.12);
 }
 

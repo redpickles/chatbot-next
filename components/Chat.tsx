@@ -26,7 +26,8 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.7";
+// Bumped for the thinking lightbulb (white when on) at the user's request.
+const appVersion = "0.1.1.8";
 
 // Send-button label: paper-plane outline (Feather "send" glyph coordinates)
 // + the word Send, per the user's mockup. A fragment (not a component) so the
