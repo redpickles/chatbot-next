@@ -23,7 +23,7 @@ import {
 } from "@/lib/llm";
 
 // App version shown in the top bar; bump on release.
-const appVersion = "0.1.1.3";
+const appVersion = "0.1.1.4";
 
 // Deep-dive answer cap, carried in the prompt: local models get no stronger
 // lever than this, and it keeps a dive readable inside its side window.
@@ -833,9 +833,6 @@ export default function Chat() {
                 >
                   ➤
                 </button>
-              </div>
-              <div className="footer">
-                Responses are streamed from your local model. Nothing leaves your machine except the proxy request.
               </div>
             </div>
           </div>
