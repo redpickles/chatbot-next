@@ -62,26 +62,28 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
 
 ## Deep dives (`components/Chat.tsx`, `ContextMenu.tsx`, `WindowPicker.tsx`)
 
-- The five flavours are the SAME route on purpose: same guards, same chooser, same side-slot
+- The six flavours are the SAME route on purpose: same guards, same chooser, same side-slot
   bookkeeping, same "filed inside the chat you are reading" rule; they differ only in what the model
-  is asked and how long it may answer. So `DiveMode = "deep" | "kid" | "define" | "search" | "compare"`
+  is asked and how long it may answer. So `DiveMode = "deep" | "kid" | "define" | "search" | "compare" | "discuss"`
   sits at module scope next to the word caps (`diveWordLimit` 500, `kidWordLimit` 300 — a child-sized
   retelling is shorter on purpose, `defineWordLimit` 150 — a definition is compact, `searchWordLimit`
   350 — a researched answer is a handful of sourced findings, `compareWordLimit` 400 — a side-by-side
-  of two things), the guard notes (streaming reply /
+  of two things, `discussWordLimit` 350 — a discussion turn reads like conversation), the guard notes (streaming reply /
   no chat open) live in one module-scope `guardNotes` map keyed by mode (three ternaries per guard
   site would have sprawled), `mode` rides inside `picker` (`{text, note, from, mode}`), `openChooser(mode)`
-  holds the shared guards and `handleDeepDive`/`handleExplainKid`/`handleDefineThis`/`handleCheckWeb`/`handleCompareTo`
+  holds the shared guards and `handleDeepDive`/`handleExplainKid`/`handleDefineThis`/`handleCheckWeb`/`handleCompareTo`/`handleDiscuss`
   are one-line wrappers named so the menu markup reads the label it shows. `deepDiveToSlot(slotIndex, text, context, mode)`
   only swaps the prompt and the chat title (`Deep dive: …`/`Explain like I'm 10: …`/`Define: …`/`Check the web: …`/
-  `Compare to: …`, all `text.slice(0, 40)`), plus — for "search" only — a third arg to `runStream`
-  that forces the web-search fields onto THAT request. "compare" is the exception: its pick STREAMS
-  NOTHING (`deepDiveToSlot` seeds `[diveRequest]` and returns before `runStream`) because the ask
-  must not be answered before the user has sent the comparison text — instead the chat carries a
-  one-shot `comparePending` flag (lib/llm.ts Chat, absent elsewhere, JSON drops the `undefined` key)
-  and `sendToSide` forces `runStream`'s search arg for exactly THAT chat's first request (`comparePending
-  && messages.length === 1`). The streamed four also keep their context only on the first request; a
-  compare dive's ask already embeds the quoted text so the comparison turn needs no thread.
+  `Compare to: …`/`Discuss: …`, all `text.slice(0, 40)`), plus — for "search" only — a third arg to `runStream`
+  that forces the web-search fields onto THAT request. "compare" and "discuss" are the exceptions: their picks
+  STREAM NOTHING (`deepDiveToSlot` seeds `[diveRequest]` and returns before `runStream`) because the asks must
+  not be answered before the user has sent their next message — the comparison text for "compare", the
+  question/thoughts that OPEN the discussion for "discuss". Only the compare chat carries the one-shot
+  `comparePending` flag (lib/llm.ts Chat, absent elsewhere — including on a discuss seed, whose first real
+  request just follows the composer's globe — JSON drops the `undefined` key) and `sendToSide` forces
+  `runStream`'s search arg for exactly THAT chat's first request (`comparePending && messages.length === 1`).
+  The streamed four also keep their context only on the first request; both seeds' asks already embed the
+  quoted text so their first real turn needs no thread.
   `mode` is read by the keyboard pick below and passed through, and WindowPicker's note line follows
   `picker.mode`.
 - Nesting: dives carry `parentChatId` + `sideSlot` and live INSIDE the parent chat's file (`saveAll`
@@ -131,12 +133,15 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
 - Geometry must stay in step. `.context-menu` is 226px: the longest label ("Check the web for current info",
   30 chars) measures 174.2px of text at 13px, and an item in a 200px box has only 154px of content (20px item
   padding + 24px box padding + 2px border), so it wrapped to a 48px row; measured live, 220px still wraps and
-  222px fits, so 226px is slack. "Compare to" (added later) is nowhere near that longest label, so the width
-  never moved. The seven-item box measures 275px (7×31 + 6 gaps of 6 + 22 chrome) and the tallest (seven items
-  + 6px gaps + padding + a 30px two-line guard note) 311px, hence the inline clamps `calc(100vw - 234px)` for
-  `left` (box width + the 8px margin) and `calc(100vh - 319px)` for `top`. Bottom-clamp history for orientation:
+  222px fits, so 226px is slack. "Compare to" and the icon'd "Discuss this" (added later — its 13px drawn
+  speech bubble + label measure far less than the longest) are nowhere near that longest label, so the width
+  never moved. The EIGHT-item box measures 312px (8×31 + 7 gaps of 6 + 22 chrome) and the tallest (eight items
+  + 6px gaps + padding + a 30px two-line guard note) 348px, hence the inline clamps `calc(100vw - 234px)` for
+  `left` (box width + the 8px margin) and `calc(100vh - 356px)` for `top` (the "Discuss this" icon is 13px and
+  `vertical-align: -2px` keeps it inside the item's line box, so its item is still the 31px the geometry
+  assumes). Bottom-clamp history for orientation:
   the OLD 200px box ran `100vh - 170px` → `200px` → `232px` → `299px`, then the 226px six-item box used
-  `100vh - 282px`; the 319px value belongs to the 226px seven-item box.
+  `100vh - 282px`, the seven-item one `100vh - 319px`; the 356px value belongs to the 226px eight-item box.
 
 ## Attachments and pictures (`components/Chat.tsx`, `lib/llm.ts`, `app/api/chat/route.ts`)
 

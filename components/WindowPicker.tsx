@@ -9,8 +9,11 @@ interface Props {
      server look the newest information up on the live web, "compare"
      lines the highlighted text up against the text the user will send
      NEXT in that window — and that pick only seeds the window, the
-     model waits for the user's own send there). null = closed. */
-  picker: { text: string; note: string | null; from: number; mode: "deep" | "kid" | "define" | "search" | "compare" } | null;
+     model waits for the user's own send there), "discuss" opens a
+     back-and-forth discussion the user's NEXT send in that window
+     starts (the pick seeds the window with the opener only, like
+     "compare"). null = closed. */
+  picker: { text: string; note: string | null; from: number; mode: "deep" | "kid" | "define" | "search" | "compare" | "discuss" } | null;
 }
 
 export default function WindowPicker({ picker }: Props) {
@@ -34,7 +37,9 @@ export default function WindowPicker({ picker }: Props) {
               ? "Press 2 or 3 to have that chat window search the live web for the newest information about this — Esc cancels."
               : picker.mode === "compare"
                 ? "Press 2 or 3 to set this comparison up in that chat window — then type the text to compare it to into that window's own box and send it there — Esc cancels."
-                : "Press 2 or 3 to send this to that chat window — Esc cancels."}
+                : picker.mode === "discuss"
+                  ? "Press 2 or 3 to set this discussion up in that chat window — then type your question or thoughts about the quoted text into that window's own box and send it there — Esc cancels."
+                  : "Press 2 or 3 to send this to that chat window — Esc cancels."}
       </div>
       {picker.note ? <div className="picker-subnote">{picker.note}</div> : null}
     </div>
