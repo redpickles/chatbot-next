@@ -62,21 +62,28 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
 
 ## Deep dives (`components/Chat.tsx`, `ContextMenu.tsx`, `WindowPicker.tsx`)
 
-- The four flavours are the SAME route on purpose: same guards, same chooser, same side-slot
+- The five flavours are the SAME route on purpose: same guards, same chooser, same side-slot
   bookkeeping, same "filed inside the chat you are reading" rule; they differ only in what the model
-  is asked and how long it may answer. So `DiveMode = "deep" | "kid" | "define" | "search"` sits at
-  module scope next to the word caps (`diveWordLimit` 500, `kidWordLimit` 300 — a child-sized
+  is asked and how long it may answer. So `DiveMode = "deep" | "kid" | "define" | "search" | "compare"`
+  sits at module scope next to the word caps (`diveWordLimit` 500, `kidWordLimit` 300 — a child-sized
   retelling is shorter on purpose, `defineWordLimit` 150 — a definition is compact, `searchWordLimit`
-  350 — a researched answer is a handful of sourced findings), the guard notes (streaming reply /
+  350 — a researched answer is a handful of sourced findings, `compareWordLimit` 400 — a side-by-side
+  of two things), the guard notes (streaming reply /
   no chat open) live in one module-scope `guardNotes` map keyed by mode (three ternaries per guard
   site would have sprawled), `mode` rides inside `picker` (`{text, note, from, mode}`), `openChooser(mode)`
-  holds the shared guards and `handleDeepDive`/`handleExplainKid`/`handleDefineThis`/`handleCheckWeb`
-  are one-line wrappers named so the menu markup reads the label it shows (four full copies of those
-  four guards would have drifted apart). `deepDiveToSlot(slotIndex, text, context, mode)` only swaps
-  the prompt and the chat title (`Deep dive: …`/`Explain like I'm 10: …`/`Define: …`/`Check the web: …`,
-  all `text.slice(0, 40)`), plus — for "search" only — a third arg to `runStream` that forces the
-  web-search fields onto THAT request. `mode` is read by the keyboard pick below and passed through,
-  and WindowPicker's note line follows `picker.mode`.
+  holds the shared guards and `handleDeepDive`/`handleExplainKid`/`handleDefineThis`/`handleCheckWeb`/`handleCompareTo`
+  are one-line wrappers named so the menu markup reads the label it shows. `deepDiveToSlot(slotIndex, text, context, mode)`
+  only swaps the prompt and the chat title (`Deep dive: …`/`Explain like I'm 10: …`/`Define: …`/`Check the web: …`/
+  `Compare to: …`, all `text.slice(0, 40)`), plus — for "search" only — a third arg to `runStream`
+  that forces the web-search fields onto THAT request. "compare" is the exception: its pick STREAMS
+  NOTHING (`deepDiveToSlot` seeds `[diveRequest]` and returns before `runStream`) because the ask
+  must not be answered before the user has sent the comparison text — instead the chat carries a
+  one-shot `comparePending` flag (lib/llm.ts Chat, absent elsewhere, JSON drops the `undefined` key)
+  and `sendToSide` forces `runStream`'s search arg for exactly THAT chat's first request (`comparePending
+  && messages.length === 1`). The streamed four also keep their context only on the first request; a
+  compare dive's ask already embeds the quoted text so the comparison turn needs no thread.
+  `mode` is read by the keyboard pick below and passed through, and WindowPicker's note line follows
+  `picker.mode`.
 - Nesting: dives carry `parentChatId` + `sideSlot` and live INSIDE the parent chat's file (`saveAll`
   puts them in its `dives` array), so deleting or replacing a chat reclaims its dives' space by
   construction; Chat.tsx still derives an open chat's two windows from those fields, which is what
@@ -124,10 +131,12 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
 - Geometry must stay in step. `.context-menu` is 226px: the longest label ("Check the web for current info",
   30 chars) measures 174.2px of text at 13px, and an item in a 200px box has only 154px of content (20px item
   padding + 24px box padding + 2px border), so it wrapped to a 48px row; measured live, 220px still wraps and
-  222px fits, so 226px is slack. The six-item box measures 238px and the tallest (six items + 6px gaps + padding
-  + a 30px two-line guard note) 274px, hence the inline clamps `calc(100vw - 234px)` for `left` (box width + the
-  8px margin) and `calc(100vh - 282px)` for `top`. Bottom-clamp history for orientation, all for the OLD 200px box:
-  `100vh - 170px` → `200px` → `232px` → `299px`; the 282px value belongs to the 226px box.
+  222px fits, so 226px is slack. "Compare to" (added later) is nowhere near that longest label, so the width
+  never moved. The seven-item box measures 275px (7×31 + 6 gaps of 6 + 22 chrome) and the tallest (seven items
+  + 6px gaps + padding + a 30px two-line guard note) 311px, hence the inline clamps `calc(100vw - 234px)` for
+  `left` (box width + the 8px margin) and `calc(100vh - 319px)` for `top`. Bottom-clamp history for orientation:
+  the OLD 200px box ran `100vh - 170px` → `200px` → `232px` → `299px`, then the 226px six-item box used
+  `100vh - 282px`; the 319px value belongs to the 226px seven-item box.
 
 ## Attachments and pictures (`components/Chat.tsx`, `lib/llm.ts`, `app/api/chat/route.ts`)
 

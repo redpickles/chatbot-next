@@ -209,7 +209,7 @@ const diveWordLimit = 500;
 const kidWordLimit = 300;
 
 // The "Define this" cap: a definition is a compact thing by nature, so it gets
-// the shortest cap of the four right-click asks.
+// the shortest cap of the five right-click asks.
 const defineWordLimit = 150;
 
 // The "Check the web for current info" cap: roomier than a definition but
@@ -217,13 +217,22 @@ const defineWordLimit = 150;
 // findings (each with its source and date) rather than an essay.
 const searchWordLimit = 350;
 
-// The four right-click entries that hand highlighted text to the window chooser
-// ("Deep dive", "Explain this like I'm 10", "Define this" and "Check the web
-// for current info") differ ONLY in what they ask the model, plus one extra for
-// the last of them: mode "search" also forces that ONE request to carry a live
-// web search, whatever the composer's globe is set to (see runStream below). The
-// mode rides through picker → keyboard pick → diveToSlot.
-type DiveMode = "deep" | "kid" | "define" | "search";
+// The "Compare to" cap: a side-by-side of two things is longer than a
+// researched handful of findings but shorter than a free-form deep dive, and
+// it is the user's next send that hits this cap, not a menu-click dive.
+const compareWordLimit = 400;
+
+// The five right-click entries that hand highlighted text to the window chooser
+// ("Deep dive", "Explain this like I'm 10", "Define this", "Check the web
+// for current info" and "Compare to") share the guards, the chooser and the
+// side-slot bookkeeping, differing mainly in what they ask the model, with two
+// extras: mode "search" forces that ONE request to carry a live web search,
+// whatever the composer's globe is set to (see runStream below); mode "compare"
+// is different further — its pick only SEEDS the side window with the ask and
+// never streams on the pick (the model must wait for the user's comparison
+// text, so sendToSide forces the search fields onto that chat's first real
+// request instead). The mode rides through picker → keyboard pick → diveToSlot.
+type DiveMode = "deep" | "kid" | "define" | "search" | "compare";
 
 // The two guard notes an ask gets when it cannot open the chooser, per mode.
 const guardNotes: Record<DiveMode, { streaming: string; noChat: string }> = {
@@ -242,6 +251,10 @@ const guardNotes: Record<DiveMode, { streaming: string; noChat: string }> = {
   search: {
     streaming: "A reply is still streaming — check the web once it finishes.",
     noChat: "Open a chat first — a web check is kept inside a chat.",
+  },
+  compare: {
+    streaming: "A reply is still streaming — set up the comparison once it finishes.",
+    noChat: "Open a chat first — a comparison is kept inside a chat.",
   },
 };
 
@@ -862,16 +875,18 @@ export default function Chat() {
     inputRef.current?.focus();
   }, []);
 
-  // "Deep dive", "Explain this like I'm 10", "Define this" and "Check the web
-  // for current info" from the right-click menu: all four stash the highlighted
-  // text and open the window chooser (WindowPicker overlay + the keyboard
-  // listener below). All four are filed inside a chat and pushed into a side
-  // window, so the guards are shared and only the `mode` they carry differs —
-  // it decides which request the pick eventually builds (and for "search",
-  // whether that request also forces a live web search). Any window can start
-  // one, main or side, and the chooser always offers only the two side windows
-  // (2/3); `from` records where the right-click came from so the listener can
-  // carry a side window's thread along.
+  // "Deep dive", "Explain this like I'm 10", "Define this", "Check the web
+  // for current info" and "Compare to" from the right-click menu: all five
+  // stash the highlighted text and open the window chooser (WindowPicker
+  // overlay + the keyboard listener below). All five are filed inside a chat
+  // and pushed into a side window, so the guards are shared and only the
+  // `mode` they carry differs — it decides which request the pick eventually
+  // builds (and for "search", whether that request also forces a live web
+  // search; "compare" instead only SEEDS the window and waits — see
+  // deepDiveToSlot). Any window can start one, main or side, and the chooser
+  // always offers only the two side windows (2/3); `from` records where the
+  // right-click came from so the listener can carry a side window's thread
+  // along.
   const openChooser = useCallback(
     (mode: DiveMode) => {
       if (!contextMenu) return;
@@ -884,7 +899,7 @@ export default function Chat() {
         setMenuNote(guardNotes[mode].streaming);
         return;
       }
-      // All four are filed inside the chat you are reading, so there has to be
+      // All five are filed inside the chat you are reading, so there has to be
       // one.
       if (!activeChatId) {
         setMenuNote(guardNotes[mode].noChat);
@@ -900,17 +915,24 @@ export default function Chat() {
   const handleExplainKid = useCallback(() => openChooser("kid"), [openChooser]);
   const handleDefineThis = useCallback(() => openChooser("define"), [openChooser]);
   const handleCheckWeb = useCallback(() => openChooser("search"), [openChooser]);
+  const handleCompareTo = useCallback(() => openChooser("compare"), [openChooser]);
 
   // Fire what the chooser picked into this chat's side window slotIndex 0/1
   // (windows 2 and 3) and save it as a child of the chat it came from: a fresh
   // chat carrying the context messages and the ask (mode "deep" explores the
   // chosen text in depth, mode "kid" retells it for a 10-year-old, mode
   // "define" gives the meaning of a word or phrase, mode "search" has the
-  // server look the newest information up on the live web).
-  // context defaults to the open chat's messages; a side-window dive passes
-  // the window's own thread as well so the model sees the text it dives into.
-  // A slot that already holds one is replaced outright — the superseded chat is
-  // deleted, because it was only reachable from that slot.
+  // server look the newest information up on the live web, mode "compare"
+  // lines it up against the user's NEXT message in that window). The first
+  // four stream right away; "compare" only seeds the window and WAITS, so the
+  // model never answers before the comparison text exists — sendToSide below
+  // then streams that first real request, web-search fields forced on (that
+  // is why a compare chat carries comparePending). context defaults to the
+  // open chat's messages; a side-window dive passes the window's own thread
+  // as well so the model sees the text it dives into (unused by "compare",
+  // which never fires a request here). A slot that already holds one is
+  // replaced outright — the superseded chat is deleted, because it was only
+  // reachable from that slot.
   const deepDiveToSlot = useCallback(
     (
       slotIndex: number,
@@ -923,9 +945,11 @@ export default function Chat() {
       // (right-clicking a chat that has no messages leaves nothing to dive into).
       const parentId = activeChatId;
       if (!parentId) return;
-      // The four asks share everything else: only what they tell the model to
+      // The five asks share everything else: only what they tell the model to
       // do with the quoted text, how the filed chat is titled, and — for
-      // "search" only — whether the request also forces a live web search.
+      // "search" only — whether the request here also forces a live web
+      // search. "compare" seeds the ask below but streams nothing: the model
+      // gets it only together with the user's next send in that window.
       const ask =
         mode === "search"
           ? `Check the live web for the most recent information about the part of the conversation above quoted below:\n\n> ${text}\n\nA web-search tool is switched on for this request, so use it now: search for the quoted text together with the topic of this chat, read what comes back, and answer only from those results — name each source and its date. Use the conversation above to work out which meaning of the quoted text you are searching for, and keep this chat's context in the answer: say plainly where the fresh results confirm or change what is already said here. If the search brings nothing useful or did not run at all, say that instead of answering from memory. Keep the whole answer under ${searchWordLimit} words.`
@@ -933,6 +957,8 @@ export default function Chat() {
           ? `Define the word or phrase quoted below, as it is used in the conversation above:\n\n> ${text}\n\nGive its core meaning in a couple of plain sentences first, then say how it is being used here in this chat. Add one short example sentence that shows the word in use, and if it has a nearby meaning that could be confused with this one, tell the two apart in a line. Keep the whole answer under ${defineWordLimit} words.`
           : mode === "kid"
           ? `A 10-year-old is asking you to explain the part of the conversation above, quoted below, in a way they can follow:\n\n> ${text}\n\nSay it again in plain, everyday words a child could understand: short sentences, no jargon, no short forms or names they have not met in this chat (say what something does instead of naming it), one small example or something they can picture, and only what they need to follow it. If a word has to stay technical, say what it means in the same breath. Be friendly and concrete, never a lecture that drifts away from this chat. Keep the whole answer under ${kidWordLimit} words.`
+          : mode === "compare"
+          ? `Compare the highlighted text quoted below:\n\n> ${text}\n\nto the text brought by my next message, which follows below. First say plainly what each of the two is, then set out the pros and cons of EACH side — what it does well and where it falls short — point by point, and finish by saying which suits which use. If you need more facts about either side to make the comparison fair, a web-search tool is switched on for this request: use it, and name what you used. Keep the whole comparison under ${compareWordLimit} words.`
           : `Deep dive into the part of the conversation above quoted below:\n\n> ${text}\n\nExplain it in more depth — what it means, its background, why it matters in this conversation — always tying the explanation back to the context of this chat. Keep the whole answer under ${diveWordLimit} words.`;
       const diveRequest: MessageType = { role: "user", content: ask };
       const newChat: Chat = {
@@ -944,6 +970,8 @@ export default function Chat() {
             ? `Define: ${text.slice(0, 40)}`
             : mode === "kid"
             ? `Explain like I'm 10: ${text.slice(0, 40)}`
+            : mode === "compare"
+            ? `Compare to: ${text.slice(0, 40)}`
             : `Deep dive: ${text.slice(0, 40)}`,
         parentChatId: parentId,
         sideSlot: slotIndex,
@@ -951,6 +979,11 @@ export default function Chat() {
         // asked, while the fetch additionally carries the context messages.
         messages: [diveRequest],
         createdAt: Date.now(),
+        // Compare-to dives only: this chat is SEEDED with its ask but never
+        // asked yet, so its first real request (the user's comparison text
+        // arriving through sendToSide) carries the web-search fields; absent
+        // on every other chat.
+        comparePending: mode === "compare" ? true : undefined,
       };
       // Replace this parent's occupant of the slot (its earlier dive): dropped
       // from the saved chats entirely, so nothing invisible piles up.
@@ -963,9 +996,16 @@ export default function Chat() {
       ]);
       // A replaced slot starts with a clean draft.
       setSideDrafts((prev) => prev.map((d, i) => (i === slotIndex ? "" : d)));
-      // "Check the web" is the one dive that forces the search fields onto this
-      // request (and carries the proxy's search note), so the answer really is
-      // researched even when the composer's globe sits off.
+      // "Compare to" is the one dive that does NOT stream on the pick: the
+      // side window simply shows the ask and WAITS, because the model must
+      // not answer until the user has sent the text to compare it to there —
+      // that send (sendToSide) fires the request, with web search forced on
+      // thanks to the chat's comparePending flag. Nothing is streaming, so
+      // the user can type right away, and the main window stays untouched.
+      if (mode === "compare") return;
+      // "Check the web" is the one streamed dive that forces the search fields
+      // onto this request (and carries the proxy's search note), so the answer
+      // really is researched even when the composer's globe sits off.
       void runStream(newChat.id, [...context, diveRequest], mode === "search");
     },
     [chats, activeChatId, isStreaming, runStream],
@@ -990,7 +1030,13 @@ export default function Chat() {
     );
     setSideDrafts((prev) => prev.map((d, i) => (i === slot ? "" : d)));
     setSideAttachments((prev) => prev.map((a, i) => (i === slot ? [] : a)));
-    void runStream(chatId, upcomingMessages);
+    // A dive started by "Compare to" was only SEEDED (deepDiveToSlot streams
+    // nothing for it), so the chat holds just its ask until the comparison
+    // text arrives HERE: force web search on for that one request — the ask
+    // says the model may need facts on either side — whatever the globe says.
+    // Once the chat has more than the seed, follow-up turns behave like the
+    // other dives: the globe decides.
+    void runStream(chatId, upcomingMessages, chat.comparePending === true && chat.messages.length === 1);
   }, [sideDrafts, sideAttachments, isStreaming, chats, runStream]);
 
   // The chooser is picked by keyboard on the document, not the textarea:
@@ -1373,6 +1419,7 @@ export default function Chat() {
         onExplainKid={handleExplainKid}
         onDefineThis={handleDefineThis}
         onCheckWeb={handleCheckWeb}
+        onCompareTo={handleCompareTo}
         onDismiss={handleMenuDismiss}
       />
     </div>

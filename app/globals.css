@@ -1100,8 +1100,9 @@ textarea {
      of text at 13px, and an item has 20px of its own padding while the box has 24px of
      padding plus 2px of border, so 221px is the bare minimum that keeps every label on
      one line (measured: 220px still wraps, 222px fits). The extra 5px is slack for font
-     fallback and subpixel rounding, so no item ever doubles in height and the six-item
-     box stays 238px tall instead of 255px. */
+     fallback and subpixel rounding, so no item ever doubles in height and the seven-item
+     box stays 275px tall instead of 292px (the longest is still "Check the web…" even
+     with "Compare to" added). ContextMenu.tsx's inline clamps follow this box. */
   width: 226px;
   background: var(--panel);
   border: 1px solid var(--border);

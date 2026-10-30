@@ -24,10 +24,16 @@ interface Props {
      request carries the web-search fields even when the composer's globe is
      off (the globe itself stays where the user left it). */
   onCheckWeb: () => void;
+  /* "Compare to": the same chooser route, but this ask compares the highlighted
+     text with the text the user will send NEXT in the chosen window (pros and
+     cons of each, web search when it needs facts). Unlike the other dives the
+     pick does NOT call the model yet: the side window just shows the ask and
+     waits, and the comparison streams once the user sends their text there. */
+  onCompareTo: () => void;
   onDismiss: () => void;
 }
 
-export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, onExplainKid, onDefineThis, onCheckWeb, onDismiss }: Props) {
+export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, onExplainKid, onDefineThis, onCheckWeb, onCompareTo, onDismiss }: Props) {
   // Closed: render nothing at all, so right-clicks still reach .main.
   if (!menu) return null;
 
@@ -48,20 +54,23 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
       <div
         className="context-menu"
         style={{
-          // Six items now (Copy / Paste / Deep dive / Explain this like I'm 10
-          // / Define this / Check the web for current info), plus the optional
-          // guard-note line under them. .context-menu is 226px wide, which is
-          // what keeps the new 30-char label on ONE line (it measures 174.2px
-          // at 13px and an item has 20px of its own padding while the box has
-          // 24px of padding plus 2px of border, so 221px is the bare minimum —
-          // measured live: 220px still wraps, 222px fits, 226px leaves slack),
-          // so every item is still 31px and the six-item box measures 238px.
-          // The tallest box is that plus the two-line guard note (238 + 6px
-          // gap + 30px note = 274px), so the bottom clamp is that plus an 8px
-          // margin and the right clamp is the box width plus the same 8px: a
-          // menu opened near any edge stays fully on screen.
+          // Seven items now (Copy / Paste / Deep dive / Explain this like I'm
+          // 10 / Define this / Check the web for current info / Compare to),
+          // plus the optional guard-note line under them. .context-menu is
+          // still 226px wide: the LONGEST label is "Check the web for current
+          // info" (30 chars, 174.2px at 13px; an item has 20px of its own
+          // padding while the box has 24px of padding plus 2px of border, so
+          // 221px is the bare minimum — measured live: 220px still wraps,
+          // 222px fits, 226px leaves slack), and "Compare to" is nowhere near
+          // that, so the left clamp is untouched. Every item stays 31px, so
+          // the seven-item box measures 275px (7×31 + 6 gaps of 6px + 20px
+          // padding + 2px border). The tallest box is that plus the two-line
+          // guard note (275 + 6px gap + 30px note = 311px), so the bottom
+          // clamp is that plus an 8px margin and the right clamp is the box
+          // width plus the same 8px: a menu opened near any edge stays fully
+          // on screen.
           left: `clamp(8px, ${x + 10}px, calc(100vw - 234px))`,
-          top: `clamp(8px, ${y + 10}px, calc(100vh - 282px))`,
+          top: `clamp(8px, ${y + 10}px, calc(100vh - 319px))`,
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -82,6 +91,9 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
         </button>
         <button className="context-item" onClick={onCheckWeb} aria-label="Check the web for current info: have the model search the live web for the newest information about the highlighted text, kept in this chat's context, in another chat window">
           Check the web for current info
+        </button>
+        <button className="context-item" onClick={onCompareTo} aria-label="Compare to: compare the highlighted text against the text you will send next in the other window — pros and cons of each — in another chat window">
+          Compare to
         </button>
         {note ? <p className="context-note">{note}</p> : null}
       </div>

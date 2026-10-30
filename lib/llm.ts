@@ -162,6 +162,11 @@ export interface Chat {
   // (saved with it, redisplayed when that chat is reopened).
   parentChatId?: string;
   sideSlot?: number;
+  // Compare-to dives only: the chat is SEEDED with its ask but the model was
+  // never asked yet (the comparison text is still coming), so sendToSide turns
+  // the web-search fields on for this chat's first real request. Absent = any
+  // other chat.
+  comparePending?: boolean;
 }
 
 export const CHATS_STORAGE_KEY = "chatbox.chats";
