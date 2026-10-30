@@ -5,6 +5,7 @@
 
 # testing
 /coverage
+/_reference_temp
 
 # next.js
 /.next/

@@ -42,6 +42,12 @@ export default function Message({ message, waiting, thinking }: Props) {
           sanitizing is needed; globals.css caps their size. */}
       <div className={`bubble${isAssistant ? " markdown" : ""}`}>
         {body}
+        {/* The searched chip: the proxy stamped this reply because it SAW the
+            server run the web search (see app/api/chat), so the reader knows
+            the answer came from live results, not memory. */}
+        {message.searched && isAssistant ? (
+          <div className="searched">🌐 Searched the web</div>
+        ) : null}
         {message.images?.map((src, i) => (
           <img key={i} className="attached-image" src={src} alt={`Attached image ${i + 1}`} />
         ))}

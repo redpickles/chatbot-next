@@ -10,16 +10,21 @@ import {
   DEFAULT_BASE_URL,
   FONT_SCALE_DEFAULT,
   THINKING_DEFAULT,
+  WEB_SEARCH_DEFAULT,
   loadBaseUrl,
   loadLegacyChats,
   loadFontScale,
   loadModel,
   loadThinking,
+  loadWebSearch,
+  loadApiKey,
   Message as MessageType,
   saveBaseUrl,
   saveFontScale,
   saveModel,
   saveThinking,
+  saveWebSearch,
+  saveApiKey,
   clearLegacyChats,
   clampFontScale,
   type Chat,
@@ -71,6 +76,30 @@ const thinkButtonLabel = (
       <circle className="think-globe" cx="12" cy="11" r="5" />
       <path className="think-base" d="M9.7 17.3H14.3M10.5 19.1H13.5M11.2 20.9H12.8" />
       <path className="think-rays" d="M12 3V4.7M4.6 6.1L6.3 7.8M19.4 6.1L17.7 7.8M2.2 11H3.9M21.8 11H20.1" />
+    </svg>
+  </>
+);
+
+// Globe just right of the + control: it toggles web search (webSearch state
+// below, carried to app/api/chat as `webSearch`). Drawn on the same 24-unit
+// grid as the bulb — a circle, its equator and a lens-shaped meridian — with
+// the ink centred on the grid (circle r 8 + 1.6 stroke + round caps spans
+// 3.2..20.8 in both axes), so nothing clips when globals.css draws it at 15px
+// and the strokes, not the box, are what the eye centres on (the lesson of
+// the "+"/attach square and the bulb). One static fragment for all three
+// composers; the two states are pure CSS.
+const webButtonLabel = (
+  <>
+    <svg
+      className="web-ico"
+      viewBox="0 0 24 24"
+      width="15"
+      height="15"
+      aria-hidden="true"
+    >
+      <circle className="web-globe" cx="12" cy="12" r="8" />
+      <path className="web-lines" d="M4 12H20" />
+      <path className="web-lines" d="M12 4C8.3 8.3 8.3 15.7 12 20C15.7 15.7 15.7 8.3 12 4" />
     </svg>
   </>
 );
@@ -212,6 +241,12 @@ const guardNotes: Record<DiveMode, { streaming: string; noChat: string }> = {
 // is never part of model text, so it only drives the waiting indicator.
 const thinkingMarker = "\u0000";
 
+// The proxy's second marker: one \x01 byte yielded as soon as the upstream
+// stream proves a web search actually ran (tool_result event or a prompt-
+// token jump in the usage chunk, see app/api/chat). Also never model text:
+// it stamps the reply bubble with the searched chip instead.
+const searchMarker = "\u0001";
+
 // Shared empty message list: the scroll effects below key on a window's
 // messages value, and a fresh [] literal would change that value on every
 // render, so an empty window must keep this one identity.
@@ -230,11 +265,21 @@ export default function Chat() {
   // so all three bulbs always agree and the click of any one of them flips
   // the whole app.
   const [thinkMode, setThinkMode] = useState(THINKING_DEFAULT);
+  // Web search mode (the globe right of the + control): global like the rest
+  // of the config so all three composers always agree and one click flips the
+  // app; remembered across launches. Default off — searching fetches the live
+  // web, so it is an opt-in (see app/api/chat for the wire knob).
+  const [webSearch, setWebSearch] = useState(WEB_SEARCH_DEFAULT);
   // Colour scheme (Settings picker): the id of a scheme from lib/themes.ts.
   // Like the rest of the config it is global and remembered across launches;
   // the effect below writes its custom properties onto the root element, so
   // every --var in globals.css ( Settings modal included) repaints to it.
   const [theme, setTheme] = useState(THEME_DEFAULT);
+  // API key (Settings field): for OpenAI-compatible servers that demand one.
+  // Global like the rest of the config, remembered across launches; the
+  // empty string means none, and the proxy routes then keep requests
+  // header-free (see app/api/chat + app/api/models).
+  const [apiKey, setApiKey] = useState("");
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -308,6 +353,8 @@ export default function Chat() {
     setFontScale(loadFontScale());
     setThinkMode(loadThinking());
     setTheme(loadTheme());
+    setWebSearch(loadWebSearch());
+    setApiKey(loadApiKey());
 
     const legacy = loadLegacyChats();
     fetch("/api/chats")
@@ -354,8 +401,14 @@ export default function Chat() {
     saveThinking(thinkMode);
   }, [thinkMode]);
   useEffect(() => {
+    saveWebSearch(webSearch);
+  }, [webSearch]);
+  useEffect(() => {
     saveTheme(theme);
   }, [theme]);
+  useEffect(() => {
+    saveApiKey(apiKey);
+  }, [apiKey]);
   // The slider's value reaches the page as a CSS custom property: React's
   // style attribute is typed without custom properties, so it is set on the
   // root element here and `.messages` in globals.css scales bubbles with it.
@@ -375,7 +428,9 @@ export default function Chat() {
     }
   }, [theme]);
 
-  // Fetch the model list whenever the base URL changes.
+  // Fetch the model list whenever the base URL or the API key change — a
+  // server that wants a key answers /v1/models 401 without one, so the
+  // listing has to be re-paid after the key is entered.
   useEffect(() => {
     let cancelled = false;
     setModels([]);
@@ -383,7 +438,7 @@ export default function Chat() {
     fetch("/api/models", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl }),
+      body: JSON.stringify({ baseUrl, apiKey: apiKey || undefined }),
     })
       .then(async (res) => {
         const data = (await res.json()) as { models: string[] };
@@ -396,7 +451,7 @@ export default function Chat() {
     return () => {
       cancelled = true;
     };
-  }, [baseUrl]);
+  }, [baseUrl, apiKey]);
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
   const messages = activeChat?.messages ?? noMessages;
@@ -435,6 +490,13 @@ export default function Chat() {
     saveModel(next);
   }, []);
 
+  // The Settings API key: an empty string clears it (saveApiKey removes the
+  // key, so requests go back to their header-free plain shape).
+  const handleApiKeyChange = useCallback((key: string) => {
+    setApiKey(key);
+    saveApiKey(key);
+  }, []);
+
   // The slider already lands inside the allowed range, but clamp anyway so a
   // dragged value or a hand-edited localStorage key cannot skew the layout.
   const handleFontScaleChange = useCallback((scale: number) => {
@@ -447,7 +509,7 @@ export default function Chat() {
       const res = await fetch("/api/models", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseUrl }),
+        body: JSON.stringify({ baseUrl, apiKey: apiKey || undefined }),
       });
       setConnected(res.ok ? "ok" : "err");
     } catch {
@@ -455,7 +517,7 @@ export default function Chat() {
     } finally {
       setTesting(false);
     }
-  }, [baseUrl]);
+  }, [baseUrl, apiKey]);
 
   const handleNewChat = useCallback(() => {
     setActiveChatId(null);
@@ -512,6 +574,12 @@ export default function Chat() {
           model: model || undefined,
           // The lightbulb: ask the server to reason (or explicitly not to).
           thinking: thinkMode,
+          // The globe: ask the server to answer with a live web search. Only
+          // true means anything — off keeps the plain wire shape.
+          webSearch,
+          // The Settings API key: only sent when one was saved; the proxy
+          // turns it into a Bearer Authorization header upstream.
+          apiKey: apiKey || undefined,
         }),
       });
 
@@ -531,9 +599,12 @@ export default function Chat() {
 
         // The proxy marks reasoning deltas with NUL bytes, which are rendered
         // nowhere: while one is seen the reply has no content yet, so the
-        // bubble shows "Thinking..."; once text arrives it stops.
+        // bubble shows "Thinking..."; once text arrives it stops. The \x01
+        // searched marker is likewise never model text — it stamps the
+        // message with the searched chip, kept with the chat.
         const hasMarker = buffer.includes(thinkingMarker);
-        const visible = hasMarker ? buffer.replaceAll(thinkingMarker, "") : buffer;
+        const hasSearch = buffer.includes(searchMarker);
+        const visible = buffer.replaceAll(thinkingMarker, "").replaceAll(searchMarker, "");
         if (hasMarker || visible !== "") setThinking(hasMarker && visible === "");
 
         setChats((prev) =>
@@ -542,7 +613,9 @@ export default function Chat() {
               ? {
                   ...c,
                   messages: c.messages.map((m, i) =>
-                    i === c.messages.length - 1 ? { ...m, content: visible } : m,
+                    i === c.messages.length - 1
+                      ? { ...m, content: visible, ...(hasSearch ? { searched: true } : {}) }
+                      : m,
                   ),
                 }
               : c,
@@ -568,7 +641,7 @@ export default function Chat() {
       setStreamingChatId(null);
       inputRef.current?.focus();
     }
-  }, [baseUrl, model, thinkMode]);
+  }, [baseUrl, model, thinkMode, webSearch, apiKey]);
 
   const sendMessage = useCallback(async () => {
     const text = input.trim();
@@ -981,6 +1054,22 @@ export default function Chat() {
     </button>
   );
 
+  // The globe that sits just right of the "+" control. Built next to the
+  // thinkButton above, the same way: clicking any copy flips the app-wide
+  // web search mode, which runStream carries to the server; the on/off look
+  // is CSS (.web-btn.on — the ACCENT globe, so the two toggles never look
+  // alike), and the title is what says the state back to the user.
+  const webButton = (
+    <button
+      className={webSearch ? "web-btn on" : "web-btn"}
+      onClick={() => setWebSearch((v) => !v)}
+      title={webSearch ? "Web search is on — click to turn it off" : "Web search is off — click to turn it on"}
+      aria-label="Toggle web search"
+    >
+      {webButtonLabel}
+    </button>
+  );
+
   // A side window for one slot: always rendered so each slot keeps its exact
   // third of .windows (the chooser's 1/2/3 line up with the slots), showing
   // the slot's chat messages — nothing visible when the slot is empty.
@@ -1074,6 +1163,9 @@ export default function Chat() {
                   }
                 />
               </div>
+              {/* Web search toggle, right of the + (globals.css places the
+                  square at left 54px — the + box plus its 10px gap). */}
+              {webButton}
             </div>
           </div>
         ) : null}
@@ -1196,6 +1288,9 @@ export default function Chat() {
                     onChange={(e) => setAttachments((prev) => mergeFiles(prev, e.target.files))}
                   />
                 </div>
+                {/* Web search toggle, right of the + (globals.css places the
+                    square at left 54px — the + box plus its 10px gap). */}
+                {webButton}
               </div>
             </div>
           </div>
@@ -1215,6 +1310,8 @@ export default function Chat() {
         onClose={() => setSettingsOpen(false)}
         baseUrl={baseUrl}
         onBaseUrlChange={handleSaveBaseUrl}
+        apiKey={apiKey}
+        onApiKeyChange={handleApiKeyChange}
         model={model ?? ""}
         models={models}
         onModelChange={handleModelChange}

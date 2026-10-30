@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 
 export async function POST(request: Request) {
-  let body: { baseUrl: string };
+  let body: { baseUrl: string; apiKey?: string };
   try {
     body = await request.json();
   } catch {
@@ -18,7 +18,13 @@ export async function POST(request: Request) {
 
   try {
     const res = await fetch(modelsUrl(body.baseUrl), {
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        // Same Bearer convention as the chat route: the Settings API key is
+        // forwarded only when saved — a keyed server 401s the listing
+        // without it, which is why Chat.tsx re-fetches models on key edits.
+        ...(body.apiKey ? { Authorization: `Bearer ${body.apiKey}` } : {}),
+      },
     });
 
     if (!res.ok) {

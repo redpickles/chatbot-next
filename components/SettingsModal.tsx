@@ -14,6 +14,11 @@ interface Props {
   onClose: () => void;
   baseUrl: string;
   onBaseUrlChange: (url: string) => void;
+  // API key (the Settings field): empty = none. The callback fires on Enter
+  // in the field or the Save button; Chat.tsx stores it and the proxy routes
+  // then send it upstream as a Bearer Authorization header.
+  apiKey: string;
+  onApiKeyChange: (key: string) => void;
   model: string;
   models: string[];
   onModelChange: (model: string) => void;
@@ -37,6 +42,8 @@ export default function SettingsModal({
   onClose,
   baseUrl,
   onBaseUrlChange,
+  apiKey,
+  onApiKeyChange,
   model,
   models,
   onModelChange,
@@ -50,6 +57,7 @@ export default function SettingsModal({
   onClearChat,
 }: Props) {
   const [localUrl, setLocalUrl] = useState(baseUrl);
+  const [localKey, setLocalKey] = useState(apiKey);
 
   // Paint every preview cell with its OWN scheme: the vars are custom
   // properties, which React's style attribute is typed away from (see the
@@ -113,6 +121,24 @@ export default function SettingsModal({
 
           <button className="btn" onClick={() => onBaseUrlChange(localUrl)}>
             Save URL
+          </button>
+
+          <div className="field">
+            <label htmlFor="apiKey">API key (optional)</label>
+            <input
+              id="apiKey"
+              type="text"
+              placeholder="No key — leave empty"
+              value={localKey}
+              onChange={(e) => setLocalKey(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") onApiKeyChange(localKey);
+              }}
+            />
+          </div>
+
+          <button className="btn" onClick={() => onApiKeyChange(localKey)}>
+            Save key
           </button>
 
           <div className="field">
@@ -200,7 +226,8 @@ export default function SettingsModal({
 
           <p style={{ fontSize: 11, color: "var(--muted)", lineHeight: 1.5, margin: 0 }}>
             Works with any OpenAI-compatible server (Ollama, LM Studio, vLLM, llama.cpp).
-            Requests are proxied through this app to avoid CORS.
+            Requests are proxied through this app to avoid CORS. An API key stays in
+            this browser and is sent only to the server you configured.
           </p>
         </div>
       </div>

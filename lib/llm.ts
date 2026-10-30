@@ -10,6 +10,12 @@ export interface Message {
   // chat files load unchanged; the chat route turns it into the OpenAI
   // multimodal form only for the request, never in storage or the UI.
   images?: string[];
+  // Set on an assistant reply when the proxy saw hard evidence its web-search
+  // request actually ran on the server (a `tool_result` event or a usage
+  // chunk whose prompt tokens jumped far above what we sent): the bubble then
+  // wears a small "searched the web" chip. Optional, so old chats load
+  // untouched and the chip only rides searched turns.
+  searched?: boolean;
 }
 
 // LocalStorage keys for user configuration.
@@ -19,12 +25,20 @@ export const STORAGE_KEYS = {
   fontScale: "chatbox.font_scale",
   thinking: "chatbox.thinking",
   theme: "chatbox.theme",
+  webSearch: "chatbox.web_search",
+  apiKey: "chatbox.api_key",
 } as const;
 
 // Thinking mode (the lightbulb next to Send): asking for it is what makes
 // reasoning models reason, so it starts enabled — a server that cannot be
 // told to think just ignores or bounces the knob (see app/api/chat).
 export const THINKING_DEFAULT = true;
+
+// Web search (the globe button right of the + control): off by default, since
+// turning it on makes the server fetch the live web for the answer — an
+// explicit opt-in per model that supports it, not something every message
+// silently pays. See app/api/chat for the knob it puts on the wire.
+export const WEB_SEARCH_DEFAULT = false;
 
 // Chat text size as a multiplier of the default (1 = as the stylesheet is
 // written). Range is deliberately narrow: much below 0.7 is unreadable, much
@@ -101,6 +115,39 @@ export function loadThinking(): boolean {
 export function saveThinking(thinking: boolean): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(STORAGE_KEYS.thinking, thinking ? "1" : "0");
+}
+
+// Web search mode is a boolean too, stored as "1"/"0"; only an absent key
+// means the default, anything but "0" counts as on.
+export function loadWebSearch(): boolean {
+  if (typeof window === "undefined") return WEB_SEARCH_DEFAULT;
+  const raw = window.localStorage.getItem(STORAGE_KEYS.webSearch);
+  return raw === null ? WEB_SEARCH_DEFAULT : raw !== "0";
+}
+
+export function saveWebSearch(webSearch: boolean): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STORAGE_KEYS.webSearch, webSearch ? "1" : "0");
+}
+
+// API key for OpenAI-compatible servers that want one (llama.cpp/vLLM
+// --api-key, LM Studio auth, …). Stored plainly in localStorage: this app
+// runs on the user's own machine and the key only ever travels to the
+// server the user configured, as a Bearer header added by the proxy routes.
+// An empty key means "none" AND is stored as an ABSENT key, so requests
+// without a key keep the plain wire shape with no empty header.
+export function loadApiKey(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(STORAGE_KEYS.apiKey) ?? "";
+}
+
+export function saveApiKey(key: string): void {
+  if (typeof window === "undefined") return;
+  if (key === "") {
+    window.localStorage.removeItem(STORAGE_KEYS.apiKey);
+  } else {
+    window.localStorage.setItem(STORAGE_KEYS.apiKey, key);
+  }
 }
 
 // A saved conversation.
