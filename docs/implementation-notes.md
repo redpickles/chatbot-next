@@ -1,0 +1,227 @@
+# Implementation notes — non-obvious decisions and traps
+
+Deeper than the code comments; each item names the file it governs. Read alongside
+`docs/testing.md`, which covers mocks and browser harnesses.
+
+## Version (`lib/version.ts`, `components/Chat.tsx`, `package.json`)
+
+- The version literal lives in exactly one place: `lib/version.ts` exports `appVersion`. `components/Chat.tsx` imports it (`import { appVersion } from "@/lib/version"`) and renders it in the top bar. Nothing else in the tree states a version — not the README, not `ai_state.md`, not any UI string.
+- `package.json` used to carry `"version"` beside the Chat.tsx constant, and the two had already drifted (the npm field lagged the shipped tag). The field is DELETED rather than kept in step: a browser component cannot read it (`Chat.tsx` is a `"use client"` module, so `node:fs`/`require` there breaks the client/server boundary), nothing in the app reads it, and a hand-synced second copy is exactly what the single-source rule forbids. `package.json` keeps `"private": true`, so nothing npm-facing depends on it.
+- `package-lock.json` is TRACKED here (not ignored) and mirrored the removed field. `npm install` treats an unchanged dep graph as up to date and did NOT rewrite it, so the stale top-level `"version"` mirror was removed by hand — the per-package `""` entry had already dropped it. Nothing reads a version from the lock, and the next full lock rewrite drops it anyway.
+- `lib/version.ts` is deliberately a plain exported constant with no Node dependency, so it is importable from `"use client"` code. Do not read the version from `package.json`, `process.env`, or a request header at runtime: the tag must be correct in the FIRST paint of the client bundle.
+- Bump ONLY for a significant release (new feature or breaking change) — never for fixes, refactors, docs or routine work. Bumping means editing `lib/version.ts` alone; then mention in the commit message that the tag moved, so `git log` stays the release index.
+- History (read off `git log -S appVersion`): `0.1.0.2` added the top-bar tag itself, then `0.1.1.0` (per-window context menu) → `0.1.1.1`/`0.1.1.2` (dive chooser, any window) → `0.1.1.4` (footer note dropped) → `0.1.1.5` (equal composer heights) → `0.1.2.0` (Settings colour schemes). Those bumps are history, not an instruction to keep bumping.
+
+## Colour schemes (`lib/themes.ts`, `app/globals.css`, `components/Chat.tsx`)
+
+- Themes are ONLY CSS custom properties — there are no theme-aware rules anywhere. A scheme
+  is a 13-var map, and the chosen one is written onto the root element by a Chat.tsx effect.
+  The `:root` block in globals.css is the "next" scheme verbatim, so the page paints correctly
+  before that effect runs.
+- Rules every scheme must keep (and any new scheme must obey): `--text` strong on `--bg`,
+  `--muted` legible, `--border` readable on panel AND bg, `--user-bubble` distinct yet still
+  holding `--text`.
+- `--on-accent` exists because bright signature accents (Dracula #bd93f9, Material/Slack/Modern
+  cyans, Monokai Pro orange, Mono gray) fail white button ink, so those schemes pair a DARK ink.
+- `--lit` stays defined in all 20 schemes but is now UNUSED: the ON lightbulb and the ON web globe
+  both take `--accent`, so the near-white-on-dark / deep-on-light split that once prevented
+  white-on-white no longer drives anything. The var is kept so the scheme maps and the picker
+  markup need not change.
+- Every former hardcoded colour in globals.css became a var or `color-mix()`: washes are
+  `color-mix(in srgb, var(--text) N%, <the panel it floats on>)`, danger washes mix `--danger`
+  with transparent, error text is `color-mix(in srgb, var(--danger) 45%, var(--text))`. One wash
+  rule therefore reads correctly for light and dark schemes alike.
+- globals.css forbids `//` comments (CSS has none).
+
+## Modals and effects (`components/SettingsModal.tsx`)
+
+- Any `useEffect` must be called ABOVE the component's `if (!open) return null` guard, and the
+  effect body early-returns `if (!open)`. Hooks after that guard change hook ORDER between the
+  closed and open render → "Rendered more hooks than during the previous render" → Next shows its
+  client-exception page.
+- Per-cell colour previews are set with `cell.style.setProperty` on the `data-scheme={id}` buttons
+  inside a `useEffect` — React's `style` attribute is typed with csstype and cannot carry custom
+  properties (same reason `style={{'--chat-scale': …}}` is a TS error).
+- THE FIELDS LIE AFTER A RESTART: `localUrl`/`localKey` must MIRROR the props, not only seed from
+  them. This component first renders on the app's very first paint while Settings is still CLOSED,
+  so `useState(baseUrl)`/`useState(apiKey)` latch Chat.tsx's hard defaults (`DEFAULT_BASE_URL`, `""`)
+  for the whole page load — after a restart the URL box painted `http://localhost:11434` and the key
+  box was empty even though state and localStorage held the saved values, so Test connection used the
+  REAL server while the box displayed a lie, and clicking Save URL re-saved the DEFAULT over the real
+  URL. Fix: a `useEffect` above the guard copies the props into both fields when they change.
+- Overflow safety: `.modal` got `max-height: calc(100vh - 48px)` — a PERCENT max-height would not
+  clamp, because an over-tall grid item grows its implicit row and overflows, so the cap must be
+  viewport-relative (the overlay's padding is 24px per side). `.modal` is a `display: flex` column,
+  `.modal-header` has `flex-shrink: 0` (the ✕ is the only close control, so that is what keeps it
+  reachable when everything below scrolls), and `.modal-body` has `overflow-x: hidden; overflow-y: auto`
+  plus its own themed `::-webkit-scrollbar`.
+- The ✕ is the ONLY way to close Settings: `.modal-overlay` has no click handler at all, so outside
+  clicks are swallowed and the page under Settings (top bar, sidebar, chats, even the ⚙) stays
+  unreachable while the modal is open. There is no keyboard path that closes it (the only Escape
+  handler is the deep-dive chooser's, in Chat.tsx).
+
+## Deep dives (`components/Chat.tsx`, `ContextMenu.tsx`, `WindowPicker.tsx`)
+
+- The four flavours are the SAME route on purpose: same guards, same chooser, same side-slot
+  bookkeeping, same "filed inside the chat you are reading" rule; they differ only in what the model
+  is asked and how long it may answer. So `DiveMode = "deep" | "kid" | "define" | "search"` sits at
+  module scope next to the word caps (`diveWordLimit` 500, `kidWordLimit` 300 — a child-sized
+  retelling is shorter on purpose, `defineWordLimit` 150 — a definition is compact, `searchWordLimit`
+  350 — a researched answer is a handful of sourced findings), the guard notes (streaming reply /
+  no chat open) live in one module-scope `guardNotes` map keyed by mode (three ternaries per guard
+  site would have sprawled), `mode` rides inside `picker` (`{text, note, from, mode}`), `openChooser(mode)`
+  holds the shared guards and `handleDeepDive`/`handleExplainKid`/`handleDefineThis`/`handleCheckWeb`
+  are one-line wrappers named so the menu markup reads the label it shows (four full copies of those
+  four guards would have drifted apart). `deepDiveToSlot(slotIndex, text, context, mode)` only swaps
+  the prompt and the chat title (`Deep dive: …`/`Explain like I'm 10: …`/`Define: …`/`Check the web: …`,
+  all `text.slice(0, 40)`), plus — for "search" only — a third arg to `runStream` that forces the
+  web-search fields onto THAT request. `mode` is read by the keyboard pick below and passed through,
+  and WindowPicker's note line follows `picker.mode`.
+- Nesting: dives carry `parentChatId` + `sideSlot` and live INSIDE the parent chat's file (`saveAll`
+  puts them in its `dives` array), so deleting or replacing a chat reclaims its dives' space by
+  construction; Chat.tsx still derives an open chat's two windows from those fields, which is what
+  restores a dive to its slot on reopen. The sidebar shows only parentless chats; choosing an occupied
+  window deletes the earlier dive; `handleDeleteChat` deletes a chat's dives; a dive needs an open chat.
+  Side drafts are memory-only. Dives saved by older builds had no parent → they migrate as ordinary
+  top-level chats (own file, listed in the sidebar). This is why legacy `Deep dive: …` rows still clutter
+  the sidebar in some installs.
+- Diving FROM a side window: the chooser still offers only 2/3, so press the number of the window you
+  want to push into (pressing the same number as the source window replaces that window's dive while the
+  model still sees its old thread, because the listener reads `chats` before `setChats` writes the new dive;
+  both dives coexist only when the target is the OTHER slot, and only the target slot's occupant is replaced).
+- The chooser's keyboard pick is a document-level `keydown` listener added by an effect; the composer is
+  `disabled` while choosing and re-focused by an effect after close. Esc cancels, "1" only shows a note
+  (the main window cannot be replaced), "2"/"3" pick.
+
+## Composer geometry (`app/globals.css`, `components/Chat.tsx`)
+
+- Controls are built ONCE in Chat.tsx (plain element objects reused in three places are safe for raw JSX,
+  and it keeps the three copies identical by construction): `sendButtonLabel`, `thinkButton`, `webButton`.
+  `.composer-inner` is `position: relative`; `.composer-actions` (absolute right/bottom 14px, flex row,
+  `align-items: center`, gap 10) holds the lightbulb then the send pill, which is why `.send-btn` LOST its
+  own `position: absolute; right/bottom`; being out of the flex flow also gives the textarea the full inner
+  width and DOM order paints the pill on top. Measured: bulb 30×30 immediately left of the 82×35 pill,
+  equal vertical centres (offset 0.00) in all three composers.
+- `.attach-btn` is absolute at left/bottom 14px; `.web-btn` at `left: 54px` — the + box owns 14..44 and a
+  10px gap puts the globe at 54..84. All three squares are 30px with a 10px radius.
+- The "+" and the plane and the bulb and the globe are DRAWN svgs on a 24-unit (or 16-unit) grid centred
+  by their own ink, because a typed "+" sits on the font's baseline and looked a few px low. Bulb rays and
+  the globe strokes use `currentColor`, so the ON ink is one property; `.think-rays` stays in the DOM with
+  `display: none` when off so a click never re-renders the icon.
+- The bulb's `title` always names the state ("Thinking is on — click to turn it off") because the icon alone
+  cannot show which state it is; the globe's `title` does the same.
+
+## Right-click menu (`components/ContextMenu.tsx`, `app/globals.css`)
+
+- The SAME menu serves every chat window: side `.main` divs also carry `onContextMenu`, and `contextMenu`
+  state gained `slot` (1 = main — `closest(".main")`'s `data-slot`, which only side windows have). Paste writes
+  into that window's own composer (side textarea found via `.windows [data-slot="N"] .composer textarea`, DOM
+  `.value` set directly and mirrored into `sideDrafts`) and `bubbleAt` searches only the clicked window's
+  bubbles (the document-wide fallback used to copy a bubble from another window).
+- Copy/Paste handlers must stay SYNCHRONOUS inside the click: the Clipboard API needs that activation and
+  React 19 defers async handlers. Menu clicks never flicker the composer's accent border — that border is
+  class `.focused` from `focusedComposer` state, since `:focus` cannot work (React 19 unfocuses clicked buttons).
+- Geometry must stay in step. `.context-menu` is 226px: the longest label ("Check the web for current info",
+  30 chars) measures 174.2px of text at 13px, and an item in a 200px box has only 154px of content (20px item
+  padding + 24px box padding + 2px border), so it wrapped to a 48px row; measured live, 220px still wraps and
+  222px fits, so 226px is slack. The six-item box measures 238px and the tallest (six items + 6px gaps + padding
+  + a 30px two-line guard note) 274px, hence the inline clamps `calc(100vw - 234px)` for `left` (box width + the
+  8px margin) and `calc(100vh - 282px)` for `top`. Bottom-clamp history for orientation, all for the OLD 200px box:
+  `100vh - 170px` → `200px` → `232px` → `299px`; the 282px value belongs to the 226px box.
+
+## Attachments and pictures (`components/Chat.tsx`, `lib/llm.ts`, `app/api/chat/route.ts`)
+
+- A web page cannot list local files, so the control is an invisible `<input type="file">` (`.attach-input`,
+  `opacity: 0` — NOT `visibility:hidden`, which would drop hit-testing) stretched over the visible 30px square.
+  Clicking opens the browser's native browse dialog and OS drag-drop lands files on it too; both fire its `change`
+  event, which React surfaces as the component's `onChange` with `e.target.files` = the WHOLE selection, which can
+  fire more than once → `mergeFiles` dedupes by `fileKey` = name+size and returns the SAME array identity when
+  nothing new came in, so dependent effects do not churn.
+- Files stage per composer (`attachments`, `sideAttachments[]`) and show as clickable `.attach-chip` pills floating
+  at `left: 12px; bottom: 52px` (click unstages). `resizeComposer` reserves 30px per chip found via
+  `el.parentElement.querySelectorAll` AFTER the 1.875× fit but still inside the 375px cap, and the fit effects' deps
+  now include `attachments`/`sideAttachments` because staging changes chips without changing draft text.
+- Caps: `attachByteCap` 64KB of inlined text (over-cap or NUL-containing files keep only the `Attached file: name (size)`
+  header), `imageByteCap` 4MB input, `imageMaxSide` 1024px longest edge re-encoded `toDataURL("image/jpeg", 0.9)` onto
+  a WHITE fill (JPEG has no alpha). `isImage()` trusts the browser type OR the extension — a dropped file keeps its type
+  from its name. HEIC or undecodable → header note only.
+- Pictures persist as `Message.images?: string[]` base64 data URLs — an OPTIONAL sibling of `content`, so old chat files
+  load unchanged and `lib/storage.ts` needs nothing (it serializes messages as they are). ONLY the chat route turns them
+  into the OpenAI multimodal form (`content: [{type:"text"},{type:"image_url",image_url:{url}}]`) right before the upstream
+  fetch, so storage/UI/older chats never see the array shape. `Message.tsx` renders each data URL as
+  `<img className="attached-image">` capped at `max-width: 100%; max-height: 280px` (safe because the URL is ours, never
+  model markup).
+- The re-encode is what bounds everything downstream: saving re-posts the WHOLE chat list, so a raw screenshot's base64
+  would ride every persist — a 1.4MB PNG came back as 34KB JPEG at 1024×768. Images already sent inside an older message
+  can never be recovered (those bytes were never stored). `sendMessage`/`sendToSide` became async, send when text is empty
+  but files are staged, clear staged files after sending, and title a new chat from `attachments[0].name` when there is no text.
+
+## Wire details (`app/api/chat/route.ts`)
+
+- Thinking: `ChatRequest.thinking?: boolean`; when present the upstream body gains `think: <bool>` (Ollama's OpenAI-compat
+  knob), `reasoning_effort: "high"|"none"` (llama-server/Unsloth Studio, and Ollama's shim), and `chat_template_kwargs:
+  {enable_thinking: <bool>}` (vLLM/Qwen3) — all three ride together because servers disagree and strict ones 400 an unknown
+  knob. Sending `false` explicitly is what qwen3-style servers need, so "off" is not the same as "absent".
+- The rejection memos are keyed `baseUrl + " " + (model ?? "")`: a server that refuses the knobs for ONE model still has to
+  be asked about them for another. `thinkingRejected` and `searchRejected` are siblings, so a strict server keeps thinking
+  alive and a knob-server keeps the search tool asked for.
+- The cascade is stepwise: replays drop one knob KIND at a time in the order without-tools → without-think-knobs → plain
+  (`askUpstream(withThinking, withSearch)`); the FIRST replay that works names what to forget for that pair, so a later message
+  pays ONE POST. A pair that rejects every knob is remembered as rejecting both at once. Only an all-knobs-dropped bounce is a
+  real error, and the FIRST rejection's text is what the user sees (it usually names the offending parameter; a replayed failure
+  only repeats that the model is unhappy).
+- Evidence for the cascade came from throwaway echo mocks, not the user's server: a mock that 400s `tools` for models named
+  `strict*` and `think` for models named `knob*` proved capable → ONE POST with all knobs; strict → tools+think 400 → think-only
+  200 → memo → every later message ONE POST still carrying think knobs; knob-server → both 400 → think-only 400 → tools-only
+  200 → think memo → next message ONE tools-only POST.
+- `streamContent`'s `expectedTokens` is `(searchNote.length + sentTextChars) / 3.5` — characters ≈ 3.5 tokens is the reference
+  app's rule of thumb — and only when the WINNING request carried the search fields, so a plain turn is never mistaken for a
+  searched one. Counting the stored messages can only bias the threshold upward (pictures ride a sibling field and would inflate
+  the server's count in a different unit), never downward.
+
+## Chats on disk (`lib/storage.ts`, `app/api/chats/route.ts`)
+
+- One file per TOP-LEVEL chat; the parent's nesting fields are absent because living in the file already says them, and a dive keeps only its `sideSlot` (0/1). `loadAll` flattens back to `Chat[]` (newest first) so client code needs no new shape.
+- localStorage keys keep the legacy `chatbox.` prefix — renaming them wipes a user's settings. `chatbox.chats` survives ONLY as the migration source (`loadLegacyChats`/`clearLegacyChats`).
+- `saveAll` rewrites only the files whose JSON differs from the `written` memo — streaming re-sends the whole list, so most
+  files must be skipped — and deletes a stale file only after `readGroup` can read it, so a misread can never destroy chats.
+  Chat ids are matched against `ID` before becoming a path (no traversal); files are written tmp→rename.
+- Chat.tsx gates the persist effect on `loaded`: the first load must not POST the empty initial list, which would delete every
+  file. The same effect bails while `isStreaming` — see "Persist" below.
+
+## Persist and streaming (`components/Chat.tsx`)
+
+- The chats-persist effect bails on `!loaded || isStreaming` and takes `isStreaming` in its deps, so a reply costs exactly
+  ONE POST. Before this, every streamed token replaced that chat's object in `chats`, re-ran the effect, re-POSTed the WHOLE
+  list, re-gzipped the chat (its JSON really does differ per token), and printed a `POST /api/chats 200 in 11ms` line once
+  PER TOKEN — the reported symptom. `runStream`'s `finally` always flips `isStreaming` back to false, including on the error
+  path, so the end-of-reply post cannot be skipped and already carries every token streamed so far. Recorded trade-off:
+  reloading or closing the tab MID-reply drops that half-written reply (the abandoned stream would not have delivered it either).
+  Verified only by reading the served chunk (`if (!loaded || isStreaming) return;` with deps `[chats, loaded, isStreaming]`) —
+  never observed on a real streamed reply.
+- `runStream` (shared with `sendMessage`/`sendToSide`) sets `streamingChatId` so the waiting/"Thinking…" indicator shows in the
+  RIGHT window; its deps gained `thinkMode`, `webSearch` and `apiKey`, and `sendMessage`/`sendToSide` already depend on it so they
+  follow. Thinking mode is state named `thinkMode`, NOT `thinking` — `thinking` is the existing per-stream "reasoning in flight"
+  flag that drives "Thinking…".
+- Window scroll: side windows used to share one scroll effect keyed on `chats`, which changes for every streamed token in ANY
+  window, re-pinning idle windows to the bottom and trapping their scroll. Now one effect per window keyed on that window's own
+  messages (`sideMessages` derived with the same dive lookup as `sideWindows`); a streaming reply replaces only its own chat
+  object, so the other window's array identity is stable. Empty windows MUST share the module constant `noMessages` — a fresh
+  `[]` literal per render would fire the effect on every render.
+- Composer height: `resizeComposer` pins at 0px and measures `scrollHeight` (+2 borders). Two old mismatch sources, both fixed:
+  side textareas only resized via onChange (so a never-typed side box kept the UA 2-row intrinsic height) → there is now a fit
+  effect keyed `[sideDrafts, sideMessages[0], sideMessages[1]]`; and Chrome lays an EMPTY textarea's PLACEHOLDER text inside the
+  box, which inflated the empty main box to 66px while side boxes measured 45 → resizeComposer clears the `placeholder` attribute
+  during the measurement and restores it synchronously. The box is then 1.875× the exact fit with the inline cap and the
+  stylesheet `.composer textarea` max-height both at 375px in step (text capacity unchanged); empty = 84px, 2-line draft = 124px,
+  longer drafts clip/scroll at the cap.
+- `.msg .bubble` needs `min-width: 0`: as a flex ITEM its min-size was a long `pre` line, which overflowed the window and added a
+  horizontal scrollbar (overflow-y promotes overflow-x); `pre` scrolls inside itself. It also carries `flex: 1` and the shorthand
+  radius `0 var(--radius) var(--radius) var(--radius)` (top-left square, other three rounded) — added when the user asked to drop
+  the You/AI chips and stretch the bubbles; measured live 0px/12px/12px/12px on every bubble in all three windows. `.msg`'s
+  `gap: 12px` and the three `.avatar` rules were deleted, and `Message.tsx` no longer emits the chip or `roleLabels`; the
+  `.msg.user`/`.msg.assistant`/`.msg.error` classes still identify the speaker for colour/typography rules.
+- `.waiting` needs `white-space: nowrap` + `overflow-wrap: normal`, and `Message.tsx` shows the waiting/"Thinking…" indicator
+  ONLY while `content === ""` — otherwise it hid streamed text.
+- The user's `launch.bat` window IS the server console: the old `start "title" cmd /c npm run dev` minimized the window, so re-runs
+  died EADDRINUSE unseen → "page has no CSS". It was renamed `chatbot_next.bat`.

@@ -1,0 +1,11 @@
+// The one place the app's version is written. Bump here only for a significant
+// release (new feature or breaking change), not for fixes or refactors.
+//
+// Kept in a shared lib module rather than inlined in Chat.tsx so anything that
+// ever needs it later — a route, a page tag, a changelog — imports this instead
+// of repeating a literal that can drift. It is deliberately plain data with no
+// Node dependency, so the client-side components may import it.
+//
+// History (from git): the tag went 0.1.0.2 -> 0.1.1.x as the dive, sidebar and
+// composer work shipped, and 0.1.2.0 shipped with the Settings colour schemes.
+export const appVersion = "0.1.2.0";

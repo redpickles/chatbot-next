@@ -30,10 +30,7 @@ import {
   type Chat,
 } from "@/lib/llm";
 import { loadTheme, saveTheme, schemeVars, THEME_DEFAULT } from "@/lib/themes";
-
-// App version shown in the top bar; bump on release.
-// Bumped to 0.1.2.0 for the Settings colour schemes at the user's request.
-const appVersion = "0.1.2.0";
+import { appVersion } from "@/lib/version";
 
 // Send-button label: paper-plane outline (Feather "send" glyph coordinates)
 // + the word Send, per the user's mockup. A fragment (not a component) so the

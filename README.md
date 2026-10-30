@@ -16,6 +16,12 @@ browser CORS issues.
 - Multiple conversations, saved in `data/storage/`: one gzipped JSON file per conversation, and a file also holds the deep dives filed inside that conversation (the folder is created on demand and git-ignored). The first time a page loads, conversations still sitting under the browser's old localStorage key are moved into those files.
 - Server-side proxy to avoid CORS on local servers
 - Assistant replies rendered as sanitized markdown (GitHub-flavored)
+- **Thinking** toggle: a lightbulb square just left of the Send pill in every composer. On = an accent bulb with light rays, off = a muted outline. It asks the server to reason (or explicitly not to) for every later message, and its state is remembered in the browser; it starts **ON**. Turning thinking on/off is always allowed, even mid-reply — the "Thinking…" indicator shows whenever your server streams reasoning
+- **Web search** toggle: a globe square next to the + control, same two states (on = the same accent ink the lit lightbulb wears, so the two lit controls read as one family). Its state is remembered in the browser too, and it starts **OFF** — turning it on makes your server fetch the live web for the answer. When a search actually ran, the reply wears a "🌐 Searched the web" chip that is kept with the chat; when it didn't, no chip is shown, so you can tell live answers from remembered ones
+- **Attachments**: the + control in each composer adds files to that message. Click it to open the browser's own file picker, or drag files from the OS straight onto it. Staged files float as clickable pills above the + (click a pill to unstage it); sending with only files staged still sends. Readable text files are quoted into the message under an `Attached file: name (size)` header; **pictures** are downscaled and re-encoded (max 1024px on the longest edge, JPEG) and sent to vision-capable servers as real images, then shown back under your own message
+- **Colour schemes**: 20 IDE-style palettes (Next default, Visual Studio, Dracula, Monokai Pro, Gruvbox, Solarized, Sakura, Matrix, Nebula Pandas…). ⚙ Settings shows them as a grid of live preview cells; clicking a cell switches the whole app and the choice is remembered in the browser
+- **API key** field in ⚙ Settings for servers that want one (`llama.cpp`/vLLM `--api-key`, LM Studio auth…); it stays in your browser and is sent only to the server you configured
+- The top bar shows the app's version tag. It is defined **once**, in `lib/version.ts`, and imported wherever needed — bump it only for a real release, and never repeat the number in another file, doc or UI string (it drifts otherwise). `package.json` deliberately carries no `version` field so there is no second source to disagree with
 - Right-click opens the app context menu (Copy / Paste / Deep dive / Explain this like I'm 10 / Define this / Check the web for current info) in **every** chat window — main and both side windows alike, with the menu box sitting right at the cursor. Copy takes the highlighted selection or, with none, the whole bubble clicked. Paste writes into the clicked window's own message box. A second right-click (or a click anywhere) closes the menu, and the browser's own menu is never shown in a chat window.
 - Deep dive: right-click with some text highlighted, choose "Deep dive", then press 2 or 3 on the keyboard to pick a chat window — the numbers 1/2/3 overlay every window third while you choose (Esc cancels; "1" only shows a note, since the main window can't be replaced). The dive runs in that side window as its own conversation that carries the current chat as context and asks the model to explore the chosen text in depth **in under 500 words** (the cap also appears in the dive's own message, so follow-up turns in that window keep to it). Side windows have their own message box + send button, so you can reply and keep discussing the dive right there — the main window's conversation is untouched. Diving from inside a side window works the same way: the chooser still offers only 2/3, so press the number of the window you want to push the dive into (pressing the same number as the window you right-clicked dives deeper in that window, replacing its dive; the new dive also carries the source window's own thread, so the model can see the text it is diving into).
 - Deep dives stay inside the chat they came from: they are **not** listed in the sidebar, they are saved along with that chat, and reopening it later (even after closing the tab) puts every dive back in the same side window with its full thread. Choosing a window that already holds a dive replaces — and deletes — the earlier one, and deleting a chat also deletes the dives inside it. Each chat has its own pair of side windows.
@@ -34,6 +40,12 @@ ollama pull qwen2.5     # download a model
 
 **LM Studio**: start a local server (default `http://localhost:1234`) and load a model.
 
+Thinking, web search and pictures depend on what your server offers, and none of them
+can break the app: the lightbulb rides all three thinking knobs at once and the proxy
+replays without the ones your server rejects, the globe's search fields only do anything
+on a server with a search tool (Unsloth Studio / llama-server hosts), and pictures only
+reach models with vision. A server that ignores a knob answers exactly as before.
+
 ## Setup
 
 ```bash
@@ -45,7 +57,7 @@ The app runs on <http://localhost:3001>.
 
 ### One-click launch (Windows)
 
-Double-click `launch.bat`. The dev server runs **in that window** — it is the
+Double-click `chatbot_next.bat`. The dev server runs **in that window** — it is the
 server console: keep it open while you use the app, and to stop the server
 close the window (or press Ctrl+C in it). About 10 seconds after the
 double-click the browser opens <http://localhost:3001> automatically; refresh
@@ -55,14 +67,18 @@ it first.
 
 ## Using it
 
-1. In the sidebar, set the **Local LLM base URL**:
+1. Open **⚙ Settings** — the ⚙ sits at the right end of the top bar — and set the **Local LLM base URL**:
    - Ollama: `http://localhost:11434`
    - LM Studio: `http://localhost:1234`
    - Any OpenAI-compatible server (add `/v1` if your server uses that prefix)
-2. Click **Save URL**, then **Test connection**.
-3. Pick a model from the dropdown (or type a model id).
-4. Send a message. Responses stream in.
-5. Optional: the **Chat text size** slider in the ⚙ modal makes the conversation text in all three chat windows smaller or bigger (70%–170%); it stays put when you reload, and "↺ Default size" returns to the original size.
+   - A LAN URL works too (e.g. `http://10.0.0.35:8888`) — requests are proxied, so the model server may sit on another machine
+2. Click **Save URL**, then **Test connection** (it answers ● Connected or ○ Could not connect).
+3. If your server wants one, type it into **API key (optional)** and click **Save key**. It stays in this browser and travels only to the server you configured.
+4. Pick a model from the **Model** dropdown (or type a model id).
+5. Optional in the same modal: the **Chat text size** slider (70%–170% in 5% steps, "↺ Default size" snaps it back) and the **Colour scheme** grid — 20 live preview cells, click one to switch the whole app. There is also a **Clear current chat** button.
+6. Close Settings with its **✕** — that is the only control that closes it. Clicking anywhere outside the window (the top bar, the sidebar, the chat area, even the ⚙) does nothing at all, and the page stays unusable until you close it.
+7. Send a message. Responses stream in. Inside a composer, the **lightbulb** turns thinking on/off and the **globe** turns web search on/off for later messages; the **+** control stages files (incl. pictures) for that message.
+8. The sidebar lists your chats (**New chat**, ✕ deletes one); ☰ at the left of the top bar hides and shows that sidebar. Deep dives you file stay inside the chat they came from, so they never appear in this list.
 
 > The app appends `/v1/chat/completions` to your base URL automatically. If your
 > server already uses `/v1`, include it in the URL (e.g. `http://localhost:1234/v1`).
@@ -74,7 +90,7 @@ npm run build
 npm start
 ```
 
-> **Note:** `next build` rewrites `.next`, which `next dev` (e.g. your `launch.bat`
+> **Note:** `next build` rewrites `.next`, which `next dev` (e.g. your `chatbot_next.bat`
 > server) also reads — rebuilding while a dev server is running can break its
 > pages until it recompiles. If that happens, restart the dev server.
 
@@ -84,13 +100,34 @@ npm start
   `stream: true`, parses the SSE stream, and pipes the text deltas back to the
   browser. Reasoning deltas (`reasoning` / `reasoning_content` from thinking
   models) never show as text: they become the bubble's "Thinking…" indicator.
-- `app/api/models/route.ts` — lists available models from `/v1/models`.
+  The lightbulb adds the thinking knobs the upstream body carries — all three
+  server spellings ride together (`think` for Ollama, `reasoning_effort:
+  "high"|"none"` for llama-server hosts, `chat_template_kwargs.enable_thinking`
+  for vLLM/Qwen-style ones), because strict servers 400 a knob they do not
+  recognise; the route then replays the same request dropping one knob kind at
+  a time and remembers which knob that (base URL, model) pair rejects, so a
+  server that cannot be told pays one request per message from then on.
+  The globe adds the web-search fields that actually run a search on llama-server hosts
+  (`enable_tools: true`, `enabled_tools: ["web_search"]`, `permission_mode: "off"`
+  — Studio defaults to tool *confirmation*, which rejects a streaming tool call —
+  plus `stream_options: { include_usage: true }`) together with a system note that
+  tells the model live search is enabled and names today's date; without that note
+  models refuse to browse even when the tools are offered. The proxy watches for hard
+  evidence that the search really ran (an `event: …tool…` SSE line, or a usage chunk
+  whose `prompt_tokens` jump far above what was sent) and stamps that reply, which is
+  what the "Searched the web" chip reports — the tool loop itself emits no markers on
+  these servers. Pictures ride as `Message.images` and are turned into the OpenAI
+  multimodal `content` parts here, and only here, on the request itself.
+- `app/api/models/route.ts` — lists available models from `/v1/models` (and sends the
+  API key as a `Bearer` header when Settings has one).
 - `app/api/chats/route.ts` + `lib/storage.ts` — where conversations live on disk: `GET` hands the saved chats back (flattened, a dive still tagged with its parent + slot) and `POST` writes them out again as one gzipped JSON file per top-level chat, each file also holding that chat's deep dives. Files sit under `data/storage/` (created when needed), are named `<chat-id>.json.gz`, and are written atomically; a file for a chat the browser no longer has is deleted, which is how replacing a window or deleting a chat reclaims space. Only chat ids matching a safe pattern are ever used as file names.
-- `components/Chat.tsx` — the chat UI, conversation management, and streaming logic (client-side). Chats are read from and written back through `/api/chats` (the browser cannot touch `data/storage/` itself), and a chats-only-once guard means the first load never posts an empty list that would erase the files; a copy still sitting in localStorage is migrated into those files on the first load. Deep dives are saved as chats carrying `parentChatId` + `sideSlot`, so the sidebar gets only the parent chats and each open chat's two side windows are looked up from the saved chats — that is what makes a dive come back where it left off when you reopen the chat. Replacing a window drops the superseded dive from storage, and deleting a chat drops its dives. The same file also holds the chat text size: the Settings slider's percent is kept as `fontScale` state, saved under its own localStorage key, and written back as the `--chat-scale` custom property on the root element, which `.messages` in `app/globals.css` multiplies the default 16px by (only text inside the chat windows scales; the sidebar and top bar keep their own sizes).
-- `components/ChatList.tsx` — sidebar: new/select/delete chats.
+- `components/Chat.tsx` — the chat UI, conversation management, and streaming logic (client-side). Chats are read from and written back through `/api/chats` (the browser cannot touch `data/storage/` itself), and a chats-only-once guard means the first load never posts an empty list that would erase the files; a copy still sitting in localStorage is migrated into those files on the first load. Saving happens **once per streamed reply**, not once per token: the save effect bails while a reply is still streaming, and `runStream`'s `finally` always flips that flag back (including on the error path), so the end-of-reply write cannot be skipped. Deep dives are saved as chats carrying `parentChatId` + `sideSlot`, so the sidebar gets only the parent chats and each open chat's two side windows are looked up from the saved chats — that is what makes a dive come back where it left off when you reopen the chat. Replacing a window drops the superseded dive from storage, and deleting a chat drops its dives. The same file also holds the chat text size: the Settings slider's percent is kept as `fontScale` state, saved under its own localStorage key, and written back as the `--chat-scale` custom property on the root element, which `.messages` in `app/globals.css` multiplies the default 16px by (only text inside the chat windows scales; the sidebar and top bar keep their own sizes). Thinking and web search are global `thinkMode`/`webSearch` state, so all three composers always agree, and the lightbulb, globe, + control and send pill are each built once here and reused by all three composers; staged files live in `attachments`/`sideAttachments`, per composer.
+- `components/ChatList.tsx` — sidebar: "New chat", select, ✕ delete. Only top-level chats are listed; the ☰ button in the top bar shows or hides the whole sidebar.
 - `components/ContextMenu.tsx` — right-click menu over the chat window: Copy puts the **highlighted (selected) text** (or the whole bubble if nothing is selected) onto the clipboard; Paste appends the clipboard to the message box. Menu clicks never flicker the composer's accent border.
 - `components/WindowPicker.tsx` — deep-dive chooser overlay: big 1/2/3 watermarks over each window third plus a line prompting you to press 2 or 3 on the keyboard (Esc cancels); Chat.tsx streams the dive — the current chat's messages plus a request to explore the chosen text in depth — into a fresh chat in the chosen side window. A side window that holds a chat also gets its own composer (message box + send button) whose draft is kept per window, so follow-up turns happen inside that window's chat.
-- `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test, and a **Chat text size** slider (a real `<input type="range">` at 70–170%, in steps of 5%, whose label shows the current percent) with a "↺ Default size" button under it. The ✕ in its header is the only way to close the modal: the dim overlay behind it has no click handler, so outside clicks are swallowed rather than treated as a close.
-- `components/Message.tsx` / `components/Markdown.tsx` — message bubbles (with the waiting/"Thinking…" indicator while a reply hasn't started); assistant replies rendered as sanitized markdown.
-- `lib/llm.ts` — shared types, localStorage keys (base URL, model, chat text size) and `/v1` URL helpers.
+- `components/SettingsModal.tsx` — ⚙ modal: base URL (+ **Save URL**), **API key (optional)** (+ **Save key**), model picker, **Test connection**, the **Chat text size** slider (a real `<input type="range">` at 70–170%, in steps of 5%, whose label shows the current percent) with a "↺ Default size" button under it, and the **Colour scheme** grid — 20 live preview cells, the current one marked, clicking a cell switching the app. The URL and key boxes always mirror what is actually saved (they are re-copied by a `useEffect`, not seeded once by `useState`, because this component first renders while Settings is still closed). The modal body scrolls when its content exceeds the screen. The ✕ in its header is the only way to close the modal: the dim overlay behind it has no click handler, so outside clicks are swallowed rather than treated as a close.
+- `components/Message.tsx` / `components/Markdown.tsx` — message bubbles (with the waiting/"Thinking…" indicator while a reply hasn't started, and the "🌐 Searched the web" chip under a reply the proxy proved came from a live search); assistant replies rendered as sanitized markdown. There are no role chips: the bubble itself says who spoke (yours are tinted `--user-bubble`, an assistant reply is markdown, an error is red), attached pictures render as `<img>` under your own message.
+- `lib/version.ts` — the app version, defined exactly once and imported by `Chat.tsx` for the top bar. Bump only for a significant release; nothing else in the repo (not even `package.json`) states a version.
+- `lib/llm.ts` — shared types (`Chat`, `Message`, plus the optional `images` and `searched` fields), the `chatbox.*` localStorage keys (base URL, model, chat text size, thinking, web search, colour scheme, API key) and the `/v1` URL helpers. The legacy `chatbox.chats` key survives only to migrate an older install's chats into `data/storage/`.
+- `lib/themes.ts` — the 20 colour schemes. A scheme is nothing but a map of 13 CSS custom properties (`--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--user-bubble`, `--on-accent`, …); there are no theme-aware rules anywhere, so every hardcoded colour in `app/globals.css` became a var or a `color-mix()` wash, and picking a scheme writes its vars onto the root element.
 - `app/layout.tsx` — app shell: page metadata + Share Tech Mono logo font (self-hosted at build time via `next/font`; no Google Fonts at runtime).
