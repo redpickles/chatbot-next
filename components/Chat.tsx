@@ -212,14 +212,21 @@ const diveWordLimit = 500;
 const kidWordLimit = 300;
 
 // The "Define this" cap: a definition is a compact thing by nature, so it gets
-// the shortest cap of the three right-click asks.
+// the shortest cap of the four right-click asks.
 const defineWordLimit = 150;
 
-// The three right-click entries that hand highlighted text to the window chooser
-// ("Deep dive", "Explain this like I'm 10" and "Define this") differ ONLY in
-// what they ask the model, so the mode rides through picker → keyboard pick →
-// diveToSlot.
-type DiveMode = "deep" | "kid" | "define";
+// The "Check the web for current info" cap: roomier than a definition but
+// tighter than a deep dive, because a researched answer is a handful of sourced
+// findings (each with its source and date) rather than an essay.
+const searchWordLimit = 350;
+
+// The four right-click entries that hand highlighted text to the window chooser
+// ("Deep dive", "Explain this like I'm 10", "Define this" and "Check the web
+// for current info") differ ONLY in what they ask the model, plus one extra for
+// the last of them: mode "search" also forces that ONE request to carry a live
+// web search, whatever the composer's globe is set to (see runStream below). The
+// mode rides through picker → keyboard pick → diveToSlot.
+type DiveMode = "deep" | "kid" | "define" | "search";
 
 // The two guard notes an ask gets when it cannot open the chooser, per mode.
 const guardNotes: Record<DiveMode, { streaming: string; noChat: string }> = {
@@ -234,6 +241,10 @@ const guardNotes: Record<DiveMode, { streaming: string; noChat: string }> = {
   define: {
     streaming: "A reply is still streaming — ask for the definition once it finishes.",
     noChat: "Open a chat first — a definition is kept inside a chat.",
+  },
+  search: {
+    streaming: "A reply is still streaming — check the web once it finishes.",
+    noChat: "Open a chat first — a web check is kept inside a chat.",
   },
 };
 
@@ -553,8 +564,11 @@ export default function Chat() {
   // Stream one assistant reply for `chatId`. `upcomingMessages` ends with the
   // new user turn; the empty assistant placeholder is appended below and its
   // content is replaced by the streamed deltas. Shared by the composer send
-  // (main window) and deep dives (side windows).
-  const runStream = useCallback(async (chatId: string, upcomingMessages: MessageType[]) => {
+  // (main window) and deep dives (side windows). `forceSearch` is for the
+  // "Check the web for current info" dive: it asks THIS request for a live web
+  // search without touching the globe's toggled state, so the next turn is
+  // unaffected and the dive itself is the only searched one.
+  const runStream = useCallback(async (chatId: string, upcomingMessages: MessageType[], forceSearch = false) => {
     setIsStreaming(true);
     setStreamingChatId(chatId);
     setConnected(null);
@@ -582,8 +596,10 @@ export default function Chat() {
           // The lightbulb: ask the server to reason (or explicitly not to).
           thinking: thinkMode,
           // The globe: ask the server to answer with a live web search. Only
-          // true means anything — off keeps the plain wire shape.
-          webSearch,
+          // true means anything — off keeps the plain wire shape. forceSearch
+          // (the "Check the web" dive) turns it on for this one request only;
+          // the globe's own state, and the user's next turn, stay as they are.
+          webSearch: forceSearch || webSearch,
           // The Settings API key: only sent when one was saved; the proxy
           // turns it into a Bearer Authorization header upstream.
           apiKey: apiKey || undefined,
@@ -849,15 +865,16 @@ export default function Chat() {
     inputRef.current?.focus();
   }, []);
 
-  // "Deep dive", "Explain this like I'm 10" and "Define this" from the
-  // right-click menu: all three stash the highlighted text and open the window
-  // chooser (WindowPicker overlay + the keyboard listener below). All three are
-  // filed inside a chat and pushed into a side window, so the guards are shared
-  // and only the `mode` they carry differs — it decides which request the pick
-  // eventually builds. Any window can start one, main or side, and the chooser
-  // always offers only the two side windows (2/3); `from` records where the
-  // right-click came from so the listener can carry a side window's thread
-  // along.
+  // "Deep dive", "Explain this like I'm 10", "Define this" and "Check the web
+  // for current info" from the right-click menu: all four stash the highlighted
+  // text and open the window chooser (WindowPicker overlay + the keyboard
+  // listener below). All four are filed inside a chat and pushed into a side
+  // window, so the guards are shared and only the `mode` they carry differs —
+  // it decides which request the pick eventually builds (and for "search",
+  // whether that request also forces a live web search). Any window can start
+  // one, main or side, and the chooser always offers only the two side windows
+  // (2/3); `from` records where the right-click came from so the listener can
+  // carry a side window's thread along.
   const openChooser = useCallback(
     (mode: DiveMode) => {
       if (!contextMenu) return;
@@ -870,7 +887,7 @@ export default function Chat() {
         setMenuNote(guardNotes[mode].streaming);
         return;
       }
-      // All three are filed inside the chat you are reading, so there has to be
+      // All four are filed inside the chat you are reading, so there has to be
       // one.
       if (!activeChatId) {
         setMenuNote(guardNotes[mode].noChat);
@@ -885,12 +902,14 @@ export default function Chat() {
   const handleDeepDive = useCallback(() => openChooser("deep"), [openChooser]);
   const handleExplainKid = useCallback(() => openChooser("kid"), [openChooser]);
   const handleDefineThis = useCallback(() => openChooser("define"), [openChooser]);
+  const handleCheckWeb = useCallback(() => openChooser("search"), [openChooser]);
 
   // Fire what the chooser picked into this chat's side window slotIndex 0/1
   // (windows 2 and 3) and save it as a child of the chat it came from: a fresh
   // chat carrying the context messages and the ask (mode "deep" explores the
   // chosen text in depth, mode "kid" retells it for a 10-year-old, mode
-  // "define" gives the meaning of a word or phrase).
+  // "define" gives the meaning of a word or phrase, mode "search" has the
+  // server look the newest information up on the live web).
   // context defaults to the open chat's messages; a side-window dive passes
   // the window's own thread as well so the model sees the text it dives into.
   // A slot that already holds one is replaced outright — the superseded chat is
@@ -907,10 +926,13 @@ export default function Chat() {
       // (right-clicking a chat that has no messages leaves nothing to dive into).
       const parentId = activeChatId;
       if (!parentId) return;
-      // The three asks share everything else: only what they tell the model to
-      // do with the quoted text, and how the filed chat is titled.
+      // The four asks share everything else: only what they tell the model to
+      // do with the quoted text, how the filed chat is titled, and — for
+      // "search" only — whether the request also forces a live web search.
       const ask =
-        mode === "define"
+        mode === "search"
+          ? `Check the live web for the most recent information about the part of the conversation above quoted below:\n\n> ${text}\n\nA web-search tool is switched on for this request, so use it now: search for the quoted text together with the topic of this chat, read what comes back, and answer only from those results — name each source and its date. Use the conversation above to work out which meaning of the quoted text you are searching for, and keep this chat's context in the answer: say plainly where the fresh results confirm or change what is already said here. If the search brings nothing useful or did not run at all, say that instead of answering from memory. Keep the whole answer under ${searchWordLimit} words.`
+          : mode === "define"
           ? `Define the word or phrase quoted below, as it is used in the conversation above:\n\n> ${text}\n\nGive its core meaning in a couple of plain sentences first, then say how it is being used here in this chat. Add one short example sentence that shows the word in use, and if it has a nearby meaning that could be confused with this one, tell the two apart in a line. Keep the whole answer under ${defineWordLimit} words.`
           : mode === "kid"
           ? `A 10-year-old is asking you to explain the part of the conversation above, quoted below, in a way they can follow:\n\n> ${text}\n\nSay it again in plain, everyday words a child could understand: short sentences, no jargon, no short forms or names they have not met in this chat (say what something does instead of naming it), one small example or something they can picture, and only what they need to follow it. If a word has to stay technical, say what it means in the same breath. Be friendly and concrete, never a lecture that drifts away from this chat. Keep the whole answer under ${kidWordLimit} words.`
@@ -919,7 +941,9 @@ export default function Chat() {
       const newChat: Chat = {
         id: crypto.randomUUID(),
         title:
-          mode === "define"
+          mode === "search"
+            ? `Check the web: ${text.slice(0, 40)}`
+            : mode === "define"
             ? `Define: ${text.slice(0, 40)}`
             : mode === "kid"
             ? `Explain like I'm 10: ${text.slice(0, 40)}`
@@ -942,7 +966,10 @@ export default function Chat() {
       ]);
       // A replaced slot starts with a clean draft.
       setSideDrafts((prev) => prev.map((d, i) => (i === slotIndex ? "" : d)));
-      void runStream(newChat.id, [...context, diveRequest]);
+      // "Check the web" is the one dive that forces the search fields onto this
+      // request (and carries the proxy's search note), so the answer really is
+      // researched even when the composer's globe sits off.
+      void runStream(newChat.id, [...context, diveRequest], mode === "search");
     },
     [chats, activeChatId, isStreaming, runStream],
   );
@@ -1064,8 +1091,9 @@ export default function Chat() {
   // The globe that sits just right of the "+" control. Built next to the
   // thinkButton above, the same way: clicking any copy flips the app-wide
   // web search mode, which runStream carries to the server; the on/off look
-  // is CSS (.web-btn.on — the ACCENT globe, so the two toggles never look
-  // alike), and the title is what says the state back to the user.
+  // is CSS (.web-btn.on — the ACCENT globe, the same ink .think-btn.on now
+  // wears, so the two lit toggles read as one family), and the title is what
+  // says the state back to the user.
   const webButton = (
     <button
       className={webSearch ? "web-btn on" : "web-btn"}
@@ -1341,6 +1369,7 @@ export default function Chat() {
         onDeepDive={handleDeepDive}
         onExplainKid={handleExplainKid}
         onDefineThis={handleDefineThis}
+        onCheckWeb={handleCheckWeb}
         onDismiss={handleMenuDismiss}
       />
     </div>

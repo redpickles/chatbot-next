@@ -19,10 +19,15 @@ interface Props {
   /* "Define this": again the same route; the ask simply wants the meaning
      of the highlighted word or phrase. */
   onDefineThis: () => void;
+  /* "Check the web for current info": the same route again. Its ask tells the
+     model to look the newest information up on the live web, and that ONE
+     request carries the web-search fields even when the composer's globe is
+     off (the globe itself stays where the user left it). */
+  onCheckWeb: () => void;
   onDismiss: () => void;
 }
 
-export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, onExplainKid, onDefineThis, onDismiss }: Props) {
+export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, onExplainKid, onDefineThis, onCheckWeb, onDismiss }: Props) {
   // Closed: render nothing at all, so right-clicks still reach .main.
   if (!menu) return null;
 
@@ -43,13 +48,18 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
       <div
         className="context-menu"
         style={{
-          // Five items now (Copy / Paste / Deep dive / Explain this like I'm 10
-          // / Define this), plus the optional note line under them: the bottom
-          // clamp keeps the taller box on screen with a note (201px of items +
-          // ~22px note + 8px margin), so a menu opened near the bottom edge
-          // never hangs off it.
+          // Six items now (Copy / Paste / Deep dive / Explain this like I'm 10
+          // / Define this / Check the web for current info), plus the optional
+          // note line under them: measured on the live build the 6-item box is
+          // 255px — the five old labels still fit the 174px item on one line at
+          // 31px each, while the new 30-char label wraps to two lines and costs
+          // 48px — and the tallest box, six items plus a wrapped guard note, is
+          // 291px, so the bottom clamp is that plus an 8px margin: a menu opened
+          // near the bottom edge stays on screen. (Widening .context-menu to
+          // 232px would put the new label back on one line and the box to
+          // 238px; the 200px width is kept so the box looks as it does now.)
           left: `clamp(8px, ${x + 10}px, calc(100vw - 208px))`,
-          top: `clamp(8px, ${y + 10}px, calc(100vh - 232px))`,
+          top: `clamp(8px, ${y + 10}px, calc(100vh - 299px))`,
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -67,6 +77,9 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
         </button>
         <button className="context-item" onClick={onDefineThis} aria-label="Define this: what the highlighted word or phrase means, in another chat window">
           Define this
+        </button>
+        <button className="context-item" onClick={onCheckWeb} aria-label="Check the web for current info: have the model search the live web for the newest information about the highlighted text, kept in this chat's context, in another chat window">
+          Check the web for current info
         </button>
         {note ? <p className="context-note">{note}</p> : null}
       </div>

@@ -5,8 +5,9 @@ interface Props {
      optional note shown after an unselectable key press, the window
      the right-click came from (1 = main, 2/3 = side), and which ask the
      pick will build ("deep" explores it, "kid" retells it simply,
-     "define" gives the meaning of a word or phrase). null = closed. */
-  picker: { text: string; note: string | null; from: number; mode: "deep" | "kid" | "define" } | null;
+     "define" gives the meaning of a word or phrase, "search" has the
+     server look the newest information up on the live web). null = closed. */
+  picker: { text: string; note: string | null; from: number; mode: "deep" | "kid" | "define" | "search" } | null;
 }
 
 export default function WindowPicker({ picker }: Props) {
@@ -26,7 +27,9 @@ export default function WindowPicker({ picker }: Props) {
           ? "Press 2 or 3 to get the simpler explanation of this in that chat window — Esc cancels."
           : picker.mode === "define"
             ? "Press 2 or 3 to get the meaning of this in that chat window — Esc cancels."
-            : "Press 2 or 3 to send this to that chat window — Esc cancels."}
+            : picker.mode === "search"
+              ? "Press 2 or 3 to have that chat window search the live web for the newest information about this — Esc cancels."
+              : "Press 2 or 3 to send this to that chat window — Esc cancels."}
       </div>
       {picker.note ? <div className="picker-subnote">{picker.note}</div> : null}
     </div>
