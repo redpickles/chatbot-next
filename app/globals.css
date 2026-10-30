@@ -1102,8 +1102,8 @@ textarea {
      one line (measured: 220px still wraps, 222px fits). The extra 5px is slack for font
      fallback and subpixel rounding, so no item ever doubles in height and the eight-item
      box stays 312px tall instead of 329px (the longest label is still "Check the web…"
-     even with "Compare to" and the icon'd "Discuss this" added — its 13px icon and
-     "Discuss this" together measure far under the longest). ContextMenu.tsx's inline
+     even with the icon'd "Compare to" and "Discuss this" added — each 13px icon and
+     its short label measures far under the longest). ContextMenu.tsx's inline
      clamps follow this box. */
   width: 226px;
   background: var(--panel);
@@ -1124,13 +1124,13 @@ textarea {
   text-align: left;
 }
 
-/* Speech-bubble icon on "Discuss this": drawn with the same outline style as
-   the composer icons (bubble + tail, stroked with the item's ink). It sits
-   13px inside the item's own text line — vertical-align holds its box under
-   the ascent, so no item grows past its 31px and the menu's clamps stay in
-   step (measured with the eight-item menu: every item 31px, the +note box
-   348px, matching ContextMenu.tsx's calc(100vh - 356px)). JSX drops the
-   newline between the icon and the label, so the margin IS the gap. */
+/* Speech-bubble icons on "Compare to" and "Discuss this": drawn with the same
+   outline style as the composer icons (bubble + tail, stroked with the item's
+   ink). Each sits 13px inside its item's own text line — vertical-align holds
+   its box under the ascent, so no item grows past its 31px and the menu's
+   clamps stay in step (measured with the eight-item menu: every item 31px, the
+   +note box 348px, matching ContextMenu.tsx's calc(100vh - 356px)). JSX drops
+   the newline between each icon and its label, so the margin IS the gap. */
 .context-item svg {
   stroke: currentColor;
   fill: none;

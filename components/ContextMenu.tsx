@@ -28,7 +28,8 @@ interface Props {
      text with the text the user will send NEXT in the chosen window (pros and
      cons of each, web search when it needs facts). Unlike the other dives the
      pick does NOT call the model yet: the side window just shows the ask and
-     waits, and the comparison streams once the user sends their text there. */
+     waits, and the comparison streams once the user sends their text there.
+     Drawn with a speech-bubble icon before its label, like "Discuss this". */
   onCompareTo: () => void;
   /* "Discuss this": the same chooser route and the same SEEDED start as
      "Compare to" — the pick puts the opener in the chosen window and streams
@@ -63,21 +64,21 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
         style={{
           // Eight items now (Copy / Paste / Deep dive / Explain this like I'm
           // 10 / Define this / Check the web for current info / Compare to /
-          // Discuss this with its speech-bubble icon), plus the optional
-          // guard-note line under them. .context-menu is still 226px wide:
+          // Discuss this, the last two each with a speech-bubble icon), plus the
+          // optional guard-note line under them. .context-menu is still 226px wide:
           // the LONGEST label is "Check the web for current info" (30 chars,
           // 174.2px at 13px; an item has 20px of its own padding while the
           // box has 24px of padding plus 2px of border, so 221px is the bare
           // minimum — measured live: 220px still wraps, 222px fits, 226px
-          // leaves slack); "Discuss this" plus its 13px icon is nowhere near
-          // that, so the left clamp is untouched. Every item stays 31px — the
-          // icon is 13px tall and sits inside the item's own line box
-          // (vertical-align keeps it there), so the eight-item box measures
-          // 312px (8×31 + 7 gaps of 6px + 20px padding + 2px border). The
-          // tallest box is that plus the two-line guard note (312 + 6px gap
-          // + 30px note = 348px), so the bottom clamp is that plus an 8px
-          // margin and the right clamp is the box width plus the same 8px: a
-          // menu opened near any edge stays fully on screen.
+          // leaves slack); "Compare to", "Discuss this" and their 13px icons
+          // measure nowhere near that, so the left clamp is untouched. Every
+          // item stays 31px — each icon is 13px tall and sits inside its item's
+          // own line box (vertical-align keeps it there), so the eight-item
+          // box measures 312px (8×31 + 7 gaps of 6px + 20px padding + 2px
+          // border). The tallest box is that plus the two-line guard note (312
+          // + 6px gap + 30px note = 348px), so the bottom clamp is that plus an
+          // 8px margin and the right clamp is the box width plus the same 8px:
+          // a menu opened near any edge stays fully on screen.
           left: `clamp(8px, ${x + 10}px, calc(100vw - 234px))`,
           top: `clamp(8px, ${y + 10}px, calc(100vh - 356px))`,
         }}
@@ -102,6 +103,10 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
           Check the web for current info
         </button>
         <button className="context-item" onClick={onCompareTo} aria-label="Compare to: compare the highlighted text against the text you will send next in the other window — pros and cons of each — in another chat window">
+          <svg className="compare-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="11" rx="2" />
+            <path d="M7 15L5.5 20L10.5 15" />
+          </svg>
           Compare to
         </button>
         <button className="context-item" onClick={onDiscuss} aria-label="Discuss this: open a back-and-forth discussion of the highlighted text in another chat window — the window only shows the opener; you start with your own question or thoughts there, and the model answers them">

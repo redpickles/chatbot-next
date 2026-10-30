@@ -133,12 +133,12 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
 - Geometry must stay in step. `.context-menu` is 226px: the longest label ("Check the web for current info",
   30 chars) measures 174.2px of text at 13px, and an item in a 200px box has only 154px of content (20px item
   padding + 24px box padding + 2px border), so it wrapped to a 48px row; measured live, 220px still wraps and
-  222px fits, so 226px is slack. "Compare to" and the icon'd "Discuss this" (added later — its 13px drawn
-  speech bubble + label measure far less than the longest) are nowhere near that longest label, so the width
+  222px fits, so 226px is slack. "Compare to" and "Discuss this" (added later — both now drawn with a
+  13px speech bubble; each icon + label measures far less than the longest) are nowhere near that longest label, so the width
   never moved. The EIGHT-item box measures 312px (8×31 + 7 gaps of 6 + 22 chrome) and the tallest (eight items
   + 6px gaps + padding + a 30px two-line guard note) 348px, hence the inline clamps `calc(100vw - 234px)` for
-  `left` (box width + the 8px margin) and `calc(100vh - 356px)` for `top` (the "Discuss this" icon is 13px and
-  `vertical-align: -2px` keeps it inside the item's line box, so its item is still the 31px the geometry
+  `left` (box width + the 8px margin) and `calc(100vh - 356px)` for `top` (the speech-bubble icons are 13px and
+  `vertical-align: -2px` keeps them inside their items' line boxes, so those items are still the 31px the geometry
   assumes). Bottom-clamp history for orientation:
   the OLD 200px box ran `100vh - 170px` → `200px` → `232px` → `299px`, then the 226px six-item box used
   `100vh - 282px`, the seven-item one `100vh - 319px`; the 356px value belongs to the 226px eight-item box.
