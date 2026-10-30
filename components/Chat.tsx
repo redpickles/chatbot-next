@@ -381,13 +381,20 @@ export default function Chat() {
       });
   }, []);
 
-  // Persist chats whenever they change — but only once the load above has
-  // filled them in, so mounting cannot post an empty list that would erase
-  // every chat file.
+  // Persist chats whenever they change — but NEVER while a reply is streaming:
+  // each streamed token replaces that chat's object in the list, so an effect
+  // keyed on `chats` alone re-runs once per token, which means a POST (the
+  // server rewrites the chat's .json.gz every time it sees different JSON, and
+  // the next dev window prints a "POST /api/chats" line) for every word the
+  // model emits. runStream's finally always flips isStreaming back to false,
+  // including on the error path, so the list is posted exactly ONCE when the
+  // reply finishes — that post already carries every token streamed so far.
+  // Trade-off: closing the tab mid-reply drops that half-written reply, which
+  // the abandoned stream would not have delivered either.
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || isStreaming) return;
     void pushChats(chats).catch(() => undefined);
-  }, [chats, loaded]);
+  }, [chats, loaded, isStreaming]);
   useEffect(() => {
     saveBaseUrl(baseUrl);
   }, [baseUrl]);
