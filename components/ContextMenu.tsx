@@ -50,16 +50,18 @@ export default function ContextMenu({ menu, note, onCopy, onPaste, onDeepDive, o
         style={{
           // Six items now (Copy / Paste / Deep dive / Explain this like I'm 10
           // / Define this / Check the web for current info), plus the optional
-          // note line under them: measured on the live build the 6-item box is
-          // 255px — the five old labels still fit the 174px item on one line at
-          // 31px each, while the new 30-char label wraps to two lines and costs
-          // 48px — and the tallest box, six items plus a wrapped guard note, is
-          // 291px, so the bottom clamp is that plus an 8px margin: a menu opened
-          // near the bottom edge stays on screen. (Widening .context-menu to
-          // 232px would put the new label back on one line and the box to
-          // 238px; the 200px width is kept so the box looks as it does now.)
-          left: `clamp(8px, ${x + 10}px, calc(100vw - 208px))`,
-          top: `clamp(8px, ${y + 10}px, calc(100vh - 299px))`,
+          // guard-note line under them. .context-menu is 226px wide, which is
+          // what keeps the new 30-char label on ONE line (it measures 174.2px
+          // at 13px and an item has 20px of its own padding while the box has
+          // 24px of padding plus 2px of border, so 221px is the bare minimum —
+          // measured live: 220px still wraps, 222px fits, 226px leaves slack),
+          // so every item is still 31px and the six-item box measures 238px.
+          // The tallest box is that plus the two-line guard note (238 + 6px
+          // gap + 30px note = 274px), so the bottom clamp is that plus an 8px
+          // margin and the right clamp is the box width plus the same 8px: a
+          // menu opened near any edge stays fully on screen.
+          left: `clamp(8px, ${x + 10}px, calc(100vw - 234px))`,
+          top: `clamp(8px, ${y + 10}px, calc(100vh - 282px))`,
         }}
         onClick={(e) => e.stopPropagation()}
       >

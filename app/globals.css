@@ -1075,7 +1075,13 @@ textarea {
 
 .context-menu {
   position: fixed;
-  width: 200px;
+  /* 226px, not 200: the longest label ("Check the web for current info") measures 174.2px
+     of text at 13px, and an item has 20px of its own padding while the box has 24px of
+     padding plus 2px of border, so 221px is the bare minimum that keeps every label on
+     one line (measured: 220px still wraps, 222px fits). The extra 5px is slack for font
+     fallback and subpixel rounding, so no item ever doubles in height and the six-item
+     box stays 238px tall instead of 255px. */
+  width: 226px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
