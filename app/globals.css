@@ -798,8 +798,8 @@ textarea {
    just grows its implicit row and overflows) and .modal-body takes a
    themed scrollbar — overflow-y: auto only shows one when content truly
    overflows, so the usual fit stays scrollbar-free. The header never
-   shrinks, so the ✕ (and clicking the overlay) is always reachable even
-   when everything below it has to scroll. */
+   shrinks, so the ✕ is always reachable even when everything below it has to
+   scroll (the ✕ is the only way to close: the overlay has no click handler). */
 .modal {
   width: 100%;
   max-width: 460px;

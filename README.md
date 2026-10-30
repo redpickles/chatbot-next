@@ -11,6 +11,7 @@ browser CORS issues.
 - Configurable base URL — works with Ollama, LM Studio, vLLM, llama.cpp, etc.
 - Automatic model listing from your server
 - Base URL & model saved in your browser (localStorage)
+- The ⚙ Settings window closes **only** when you click its ✕. Clicking anywhere outside it (the top bar, the sidebar, the chat area) does nothing at all, so you can never shut Settings away by accident — and the page underneath stays unusable until you close it
 - Chat text size: a slider in the ⚙ Settings lets you make the conversation text smaller or bigger (70%–170%, in steps of 5%); the current size is the default, a "↺ Default size" button snaps it back, and whatever you pick is remembered across reloads
 - Multiple conversations, saved in `data/storage/`: one gzipped JSON file per conversation, and a file also holds the deep dives filed inside that conversation (the folder is created on demand and git-ignored). The first time a page loads, conversations still sitting under the browser's old localStorage key are moved into those files.
 - Server-side proxy to avoid CORS on local servers
@@ -88,7 +89,7 @@ npm start
 - `components/ChatList.tsx` — sidebar: new/select/delete chats.
 - `components/ContextMenu.tsx` — right-click menu over the chat window: Copy puts the **highlighted (selected) text** (or the whole bubble if nothing is selected) onto the clipboard; Paste appends the clipboard to the message box. Menu clicks never flicker the composer's accent border.
 - `components/WindowPicker.tsx` — deep-dive chooser overlay: big 1/2/3 watermarks over each window third plus a line prompting you to press 2 or 3 on the keyboard (Esc cancels); Chat.tsx streams the dive — the current chat's messages plus a request to explore the chosen text in depth — into a fresh chat in the chosen side window. A side window that holds a chat also gets its own composer (message box + send button) whose draft is kept per window, so follow-up turns happen inside that window's chat.
-- `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test, and a **Chat text size** slider (a real `<input type="range">` at 70–170%, in steps of 5%, whose label shows the current percent) with a "↺ Default size" button under it.
+- `components/SettingsModal.tsx` — ⚙ modal: base URL, model picker, connection test, and a **Chat text size** slider (a real `<input type="range">` at 70–170%, in steps of 5%, whose label shows the current percent) with a "↺ Default size" button under it. The ✕ in its header is the only way to close the modal: the dim overlay behind it has no click handler, so outside clicks are swallowed rather than treated as a close.
 - `components/Message.tsx` / `components/Markdown.tsx` — message bubbles (with the waiting/"Thinking…" indicator while a reply hasn't started); assistant replies rendered as sanitized markdown.
 - `lib/llm.ts` — shared types, localStorage keys (base URL, model, chat text size) and `/v1` URL helpers.
 - `app/layout.tsx` — app shell: page metadata + Share Tech Mono logo font (self-hosted at build time via `next/font`; no Google Fonts at runtime).

@@ -88,11 +88,17 @@ export default function SettingsModal({
         ? "status err"
         : "status";
 
+  // Closing is the ✕ ONLY: the overlay deliberately has no click handler, so a
+  // mis-click anywhere outside the window (the top bar, the sidebar, the chat
+  // area) can never shut the Settings away. The overlay is still a real fixed
+  // element over the page, so those clicks land on it and are simply swallowed
+  // — the UI underneath stays unreachable while Settings is open. With no
+  // overlay handler there is nothing to stop bubbling, so the modal div needs
+  // no stopPropagation of its own.
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay">
       <div
         className="modal"
-        onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
