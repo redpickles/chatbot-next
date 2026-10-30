@@ -56,6 +56,9 @@ export default function SettingsModal({
   testing,
   onClearChat,
 }: Props) {
+  // What the two text fields show and what their Enter/Save buttons send. They
+  // start from the incoming prop, and are re-synced with it by the hook below as
+  // well — useState alone is not enough here, see that hook's note.
   const [localUrl, setLocalUrl] = useState(baseUrl);
   const [localKey, setLocalKey] = useState(apiKey);
 
@@ -78,6 +81,22 @@ export default function SettingsModal({
       }
     }
   }, [open, theme]);
+
+  // Show the CURRENT prop, not the one that created this hook. Chat.tsx loads
+  // the saved base URL and API key in its own mount effect, which runs AFTER
+  // this component has already rendered for the first time (Settings is closed
+  // on the app's very first paint, so the props it saw then were Chat.tsx's
+  // hard defaults). A useState-only field therefore paints DEFAULT_BASE_URL and
+  // an empty key for the whole page load even though Chat.tsx's state holds the
+  // saved values — that is the "box says http://localhost:11434 while Test
+  // connection reaches my real server" symptom, and it also made the Save
+  // buttons resend the default instead of what was actually saved. Mirroring
+  // the prop fixes both. Like the hook above, this one stays ABOVE the open
+  // guard, so the hook order is identical between closed and open renders.
+  useEffect(() => {
+    if (localUrl !== baseUrl) setLocalUrl(baseUrl);
+    if (localKey !== apiKey) setLocalKey(apiKey);
+  }, [baseUrl, apiKey]);
 
   if (!open) return null;
 
