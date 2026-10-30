@@ -61,6 +61,20 @@ DOM/localStorage → `Page.enable` + `Page.reload({ignoreCache: true})` for a fr
 is the "app restart" path) → kill the child with `child.kill("SIGKILL")`. `.cjs` files have no
 top-level `await`.
 
+## Measuring layout without a live page (headless dump)
+
+- `--headless=new --dump-dom` printed NOTHING (0 bytes) on this Chrome build, and every
+  `--headless=new --remote-debugging-port=…` launch here exits on its own, so `/json/list`
+  never had a page target to drive. The classic `--headless --dump-dom --virtual-time-budget=4000`
+  DOES print the post-`load` DOM — add a plain `<script>` that writes measurements into a
+  `<pre id="readout">` on the `load` event, then grep that out of the dump.
+- To measure the REAL page: fetch `/`, strip every `<script>` tag, make the stylesheet href
+  absolute (`href="/_next/…` → `href="http://localhost:3001/_next/…`), swap in the markup variant
+  under test, save the copy and dump-dom it from a `file:///…` path. It keeps the app's own CSS
+  and its sibling elements, so `getBoundingClientRect` answers are the app's real ones.
+- A `title` attribute is a native tooltip: neither CDP nor a dump can show it being rendered, so
+  assert the ATTRIBUTE is there and trust the browser.
+
 ## Harness traps
 
 - `element.click()` in JS **does** fire React 19's delegated handlers. Raw-CDP

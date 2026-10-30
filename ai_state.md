@@ -12,7 +12,7 @@ Chatbot Next — Next.js 15 / React 19 chat UI for any local OpenAI-compatible L
 - `docs/implementation-notes.md` — non-obvious decisions and traps; `docs/testing.md` — mock-LLM recipes and browser/CDP traps, read before testing.
 
 ## Status & Constraints
-- Verified now: `npx tsc --noEmit` exits 0, `GET http://localhost:3001/` → 200 with the top-bar tag rendered from the shared constant. Dirty: `components/Chat.tsx`, `package.json`, `package-lock.json`, `lib/version.ts` (new), README.md, ai_state.md, docs/; `AGENTS.md` is the user's.
+- Verified now: `npx tsc --noEmit` exits 0 and `GET http://localhost:3001/` → 200. Dirty: `app/globals.css`, `components/Chat.tsx`, README.md, ai_state.md, docs/testing.md (all this fix).
 - README documents every shipped feature; `git log` is its index — never re-implement.
 - NEVER commit/stage/amend. Bump the version only for a real release, in `lib/version.ts` only; hand the user a plain-text commit message (no git commands).
 - Never `npm run build` while the user's `next dev` owns :3001 — both read `.next`, and rebuilding makes its pages 500 and lose CSS.
@@ -28,13 +28,13 @@ The invariants that break silently if touched; everything deeper lives in `docs/
 - Empty windows must share the module constant `noMessages`, and scroll is one effect per window keyed on that window's own messages.
 - `resizeComposer` must clear the textarea's `placeholder` while measuring (Chrome paints it inside an empty box) and keep its inline 375px cap in step with the stylesheet.
 - `system` doubles as the error channel (`⚠ …` message, rendered `.msg.error`); the first message or first attachment name titles a chat at 40 chars.
+- Top bar: `.title` is the constant wordmark — never interpolate the model into it. The model sits in `.conn-chip`, a fixed 280px pill left of ⚙: `overflow:hidden` + `text-overflow:ellipsis` + `nowrap`, full name in its `title` tooltip, always rendered (`Not connected` while `model` is null). Never reuse the class `.status` — Settings owns it.
 
 ## Session delta
-- README pass documents the thinking lightbulb, web-search globe + chip, attachments/pictures, 20 schemes, the API key and the version rule, and fixes `launch.bat` → `chatbot_next.bat`, the stale base-URL step (⚙ Settings, ✕-only close), the ☰ toggle, the one-POST-per-reply note and the route's knob/search/picture notes.
-- `ai_state.md` kept under the 800-word limit; deep detail moved to `docs/implementation-notes.md` and `docs/testing.md`.
-- **Version single-source** (user asked): `lib/version.ts` added, `Chat.tsx` imports it, `package.json`'s stale `version` field deleted; verified by `tsc` 0, page 200 and grep.
+- **Top-bar bug (user asked)**: the model name moved out of the wordmark into `.conn-chip` (their spec: fixed box, `Connected: <name>`, clipped tail, tooltip). Chat.tsx top bar, one globals.css block, README bullet, testing.md recipe.
+- Verified with tsc, the served DOM and a headless measure of the real page; the tooltip itself is not observable, so only its `title` attribute was asserted.
 
 ## Immediate next actions
-1. Docs + code are dirty for the user to commit; plain-text messages: `Document thinking, web search, attachments, colour schemes and the API key`, `Keep the app version in one shared constant and drop the package.json duplicate`, `Move deep notes out of ai_state.md into docs/`.
-2. The one-POST-per-reply reduction was never observed on a real streamed reply — confirm with the user's console before claiming the POST spam is gone.
-3. Still open by the user's choices: cancelling an in-flight stream, chat rename, delete-all; legacy pre-nesting `Deep dive: …` chats clutter the sidebar.
+1. Code + README + ai_state + docs/testing.md are dirty for the user to commit; plain-text message: `Keep the top-bar wordmark fixed and show the connected model in its own chip`.
+2. Never observed the one-POST-per-reply saving on a real streamed reply — confirm in the user's console before claiming the spam is gone.
+3. Still open: cancelling an in-flight stream, chat rename, delete-all; legacy `Deep dive: …` chats clutter the sidebar.

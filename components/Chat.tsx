@@ -1216,11 +1216,17 @@ export default function Chat() {
         >
           ☰
         </button>
-        <span className="title">
-          {activeChat ? (model || "CHATBOT_NEXT") : "CHATBOT_NEXT"}
-        </span>
+        <span className="title">CHATBOT_NEXT</span>
         <span className="version">{appVersion}</span>
         <div className="spacer" />
+        {/* Connected-model chip, left of the ⚙. It has a FIXED width so a long
+            HF-style name (e.g. bartowski/FrogNano-4B-2609-GGUF) clips with an
+            ellipsis instead of pushing the ⚙ around; the whole name is the
+            mouseover tooltip. The chip is always there, so the top bar never
+            jumps as the model changes or goes unset. */}
+        <span className="conn-chip" title={model ?? undefined}>
+          {model ? `Connected: ${model}` : "Not connected"}
+        </span>
         <button
           className="icon-btn"
           onClick={() => setSettingsOpen(true)}

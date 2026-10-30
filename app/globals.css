@@ -254,6 +254,27 @@ textarea {
   flex: 1;
 }
 
+/* Connected-model chip, left of the ⚙. Chat.tsx always renders it, with the
+   fixed width below, so a long HF-style name (e.g. bartowski/FrogNano-4B-2609-
+   GGUF) is clipped by the ellipsis instead of pushing the ⚙ around; the full
+   name comes from the chip's title attribute as a mouseover tooltip. The width
+   may still shrink on a very narrow screen, which only clips more of the name.
+   Text stays --muted like the version tag: the chip is secondary info, and a
+   whole long name in --ok would shout louder than it reads. */
+.topbar .conn-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Messages */
 .messages {
   flex: 1;
