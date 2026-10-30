@@ -14,9 +14,12 @@
 // .btn and .new-chat-btn paint over the accent, so it is white on dark
 // accents and a dark ink on bright signature accents (Dracula purple, the
 // Material cyan, the Slack cyan, the Modern cyan, the Monokai orange...).
-// --lit is the lit thinking-bulb's ink: near-white on dark schemes (that is
-// the default look) and a deep ink on light schemes, so an ON bulb never
-// draws white-on-white. --ok and --danger follow the same light/dark logic.
+// --lit was the lit thinking-bulb's ink (near-white on the dark schemes, deep
+// on the light ones) but is currently UNUSED: the user made the ON bulb match
+// the ON web-search globe, so .think-btn.on paints --accent exactly like .web-btn.on
+// does. The var is kept in all 20 scheme maps so the palettes and the Settings
+// picker stay untouched, ready if a separate lit-bulb ink is wanted again. --ok
+// and --danger follow the same light/dark logic.
 //
 // Persistence: the chosen id lives in localStorage under chatbox.theme;
 // anything unknown or absent means THEME_DEFAULT.

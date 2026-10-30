@@ -5,7 +5,9 @@
      them. --lit is the lit thinking-bulb's ink, --on-accent the ink painted
      over the accent by .btn/.new-chat-btn, and --ok the "Connected" green —
      three hooks beyond the classic ten that a light scheme cannot reuse
-     white-on-anything for. */
+     white-on-anything for. (--lit is presently unused: the ON bulb now takes
+      --accent like the ON globe does, so the two lit toggles match; the var is
+      kept so the 20 scheme maps in lib/themes.ts need not change.) */
   --bg: #0f1115;
   --panel: #171a21;
   --panel-2: #1e222b;
@@ -594,10 +596,12 @@ textarea {
 
 /* The lightbulb just before the send pill: it toggles thinking mode, so it is
    a square like the + control rather than a pill, and it reads as a control on
-   its own. Two states: thinking on is the white (lit) bulb with its rays drawn;
-   off is the plain muted outline bulb with the rays hidden (the rays stay in
-   the markup so clicking never re-renders the icon). No disabled state —
-   turning thinking on/off is always allowed, even mid-stream. */
+   its own. Two states: thinking on is an ACCENT bulb with its rays drawn (the
+   same ink the web-search globe wears when it is on, so the two lit toggles
+   read as one family and match by construction); off is the plain muted outline
+   bulb with the rays hidden (the rays stay in the markup so clicking never
+   re-renders the icon). No disabled state — turning thinking on/off is always
+   allowed, even mid-stream. */
 .think-btn {
   width: 30px;
   height: 30px;
@@ -611,12 +615,12 @@ textarea {
   transition: background 0.15s ease;
 }
 
-/* On = lit: the bulb is white rather than the accent blue (the user's choice),
-   so it reads as a lamp that is actually glowing against the sheet; the brighter
-   fill is what makes the square itself look lit. currentColor then puts the same
-   white on the globe, base and rays. */
+/* On = lit: the bulb wears the SAME accent ink as the ON web-search globe (the
+   user asked the two lit toggles to match), so currentColor puts that accent on
+   the globe, the base lines and the rays alike, and the brighter fill is what
+   makes the square itself read as switched on. */
 .think-btn.on {
-  color: var(--lit);
+  color: var(--accent);
   background: color-mix(in srgb, var(--text) 12%, var(--panel-2));
 }
 
@@ -686,10 +690,11 @@ textarea {
 /* Web search: a globe square right of the + control — left 54 = the + box
    (14..44) plus the 10px gap the composer's right-hand row uses, so the two
    bottom-left controls read as one row of squares centred on each other.
-   Two states like the bulb: ON is the ACCENT globe with the brighter wash
-   — deliberately not the bulb's white --lit ink, so the two toggles never
-   look alike — and off is the muted outline globe. Never disabled: turning
-   search on/off is always allowed, even mid-stream. */
+   Two states like the bulb: ON is the ACCENT globe on the brighter wash
+   — the very ink the ON thinking bulb wears, so the two lit toggles match
+   by construction and only their icons differ — and off is the muted
+   outline globe. Never disabled: turning search on/off is always allowed,
+   even mid-stream. */
 .web-btn {
   position: absolute;
   left: 54px;
