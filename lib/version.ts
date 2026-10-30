@@ -8,4 +8,6 @@
 //
 // History (from git): the tag went 0.1.0.2 -> 0.1.1.x as the dive, sidebar and
 // composer work shipped, and 0.1.2.0 shipped with the Settings colour schemes.
-export const appVersion = "0.1.2.0";
+// 0.1.2.5 ships the waiting dives: "Compare to" and "Discuss this" hold the
+// side window open until the user's next send, both with speech-bubble icons.
+export const appVersion = "0.1.2.5";
