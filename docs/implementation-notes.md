@@ -94,6 +94,18 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   Side drafts are memory-only. Dives saved by older builds had no parent → they migrate as ordinary
   top-level chats (own file, listed in the sidebar). This is why legacy `Deep dive: …` rows still clutter
   the sidebar in some installs.
+- Side drafts and staged files are keyed by SLOT, not chat, so without care a half-typed draft (or
+  staged files) from chat A's dive showed up — and on Enter/Send fired INTO — chat B's dive in the SAME
+  slot. Hence `handleSelectChat` clears both arrays on every REAL switch (guard `activeChatId !== id`:
+  `ChatList` fires `onSelect` even when the ACTIVE row is clicked, and an unguarded clear would wipe
+  that chat's in-flight drafts, while fresh array identities churn the effects keyed on them);
+  `handleDeleteChat` clears them only when the DELETED chat is the ACTIVE one — after the switch-clears
+  above, drafts can only belong to the active chat, so deleting an inactive chat must not touch slots
+  its old dives shared with the dive windows in view. The composer send that adopts a NEW chat switches
+  active chat WITHOUT clearing, leaving stale residue, but it can never be read: a composer renders only
+  for a dive under the ACTIVE chat, and `deepDiveToSlot` clears the slot it takes on creation. Clear-on-
+  switch matches the "replaced slot starts with a clean draft" precedent; key drafts by chat id instead
+  only if drafts should ever ride across chats.
 - Diving FROM a side window: the chooser still offers only 2/3, so press the number of the window you
   want to push into (pressing the same number as the source window replaces that window's dive while the
   model still sees its old thread, because the listener reads `chats` before `setChats` writes the new dive;

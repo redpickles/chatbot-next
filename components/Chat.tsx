@@ -564,8 +564,17 @@ export default function Chat() {
   }, []);
 
   const handleSelectChat = useCallback((id: string) => {
+    // Side drafts and staged files belong to the chat you were on: leave for
+    // another chat and its dive windows would show (and send into) THAT chat,
+    // so switching clears them. Re-clicking the already-active chat keeps the
+    // in-flight drafts, and only a real switch re-sets the arrays, so the
+    // effects keyed on sideDrafts don't churn pointlessly.
+    if (activeChatId !== id) {
+      setSideDrafts(["", ""]);
+      setSideAttachments([[], []]);
+    }
     setActiveChatId(id);
-  }, []);
+  }, [activeChatId]);
 
   // Deleting a chat also drops the deep dives inside it: they are hidden from
   // the sidebar, so nothing else could ever reach (or save space for) them.
@@ -574,7 +583,16 @@ export default function Chat() {
       prev.filter((c) => c.id !== id && c.parentChatId !== id),
     );
     setActiveChatId((prev) => (prev === id ? null : prev));
-  }, []);
+    // The dives of the chat you were reading are gone, so the drafts staged
+    // in their side windows are orphaned: clear them too. Only for the
+    // ACTIVE chat — after a switch clears, drafts can only belong to the
+    // active chat, so deleting another chat must not wipe the drafts of the
+    // dive windows you are looking at.
+    if (activeChatId === id) {
+      setSideDrafts(["", ""]);
+      setSideAttachments([[], []]);
+    }
+  }, [activeChatId]);
 
   const handleClearChat = useCallback(() => {
     if (!activeChatId) return;

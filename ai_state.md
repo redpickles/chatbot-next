@@ -12,7 +12,7 @@ Chatbot Next — Next.js 15 / React 19 chat UI for any local OpenAI-compatible L
 `docs/implementation-notes.md` — non-obvious decisions and traps; `docs/testing.md` — mock-LLM recipes and browser/CDP traps, read before testing.
 
 ## Status & Constraints
-- Status verified now: `npx tsc --noEmit` 0, `GET /` 200, and the EIGHT-item menu measured live (headless dump on the served page): every item 31px, box 226px, +guard-note box 348px = clamp `100vh - 356px`. Dirty (Discuss this + icon on "Compare to"): `components/Chat.tsx`, `ContextMenu.tsx`, `WindowPicker.tsx`, `app/globals.css`, README.md, docs/implementation-notes.md, ai_state.md.
+- Status verified now: leak fix type-checks clean (`npx tsc -p tsconfig.json` 0). Dirty now: `components/Chat.tsx` (leak fix), `docs/implementation-notes.md` (its recipe), ai_state.md.
 - README documents every shipped feature; `git log` is its index — never re-implement.
 - NEVER commit/stage/amend. Bump the version only for a real release, in `lib/version.ts` only; hand the user a plain-text commit message (no git commands).
 - Never `npm run build` while the user's `next dev` owns :3001 — both read `.next`, and rebuilding makes its pages 500 and lose CSS.
@@ -31,12 +31,10 @@ The invariants that break silently if touched; everything deeper lives in `docs/
 - Top bar: `.title` is a constant wordmark — never interpolate the model. The model shows in `.conn-chip` (fixed 280px pill left of ⚙, ellipsis clip, `title` tooltip, `Not connected` while null). Never reuse the class `.status` — Settings owns it.
 
 ## Session delta
-- **Version bumped to 0.1.2.5 (user asked)** in `lib/version.ts` only — history note there now names the waiting dives ("Compare to" + "Discuss this"). No literal version exists anywhere else (README/impl notes re-verified).
-- **Speech-bubble icon added to "Compare to" (user asked)**: same drawn bubble as "Discuss this" (`className="compare-ico"` — class is a label only; the generic `.context-item svg` rule does the styling), same rect + tail path svg. NO geometry change: each 13px icon sits inside its 31px line box (`vertical-align: -2px`), both icons + short labels far under the longest label, so 226px width and both clamps untouched. Comments, README ("the last two drawn with a speech-bubble icon") and impl notes now say BOTH waiting items wear the icon.
-- **Right-click item "Discuss this" (user asked, with a speech-bubble icon)**: sixth DiveMode `"discuss"`, same guards/chooser/slots as the other dives. Like "compare" its pick SEEDS the side window and streams NOTHING — the opener reads "Let's discuss the text quoted below: … I will start it with my question or thoughts about it, in the message that follows below, and you answer after that…". The user's next send in that window fires the reply; unlike "compare" there is NO `comparePending` — the globe decides for that request too. Cap `discussWordLimit` 350, title `Discuss: …`, guard notes + chooser note follow the mode. Icon: drawn speech bubble (rect + tail path, `.context-item svg`: stroke currentColor, `vertical-align: -2px` keeps the item 31px, JSX drops the newline gap so the 4px `margin-right` IS the gap). Menu now 8 items: clamp bottom 319→356, width/clamp left untouched.
-- Verified: tsc 0, `GET /` 200, eight-item geometry measured live (all items 31px, box 226×348). NOT live-tested: the seed flow + discussion turn — confirm in the user's console before claiming they work.
+- (committed earlier) 0.1.2.5 release: "Discuss this" dive + speech-bubble icon on "Compare to"; README, `lib/version.ts` history and impl notes carry all details; menu = 8 items, geometry untouched since.
+- **Side-window draft cross-chat leak FIXED** (this session): `sideDrafts`/`sideAttachments` are slot-keyed, so chat A's half-typed dive draft (or staged files) was visible in — and Enter/Send fired it into — chat B's same-slot dive. `handleSelectChat` now clears both on a real switch (guard `activeChatId !== id`); `handleDeleteChat` clears only for the ACTIVE deleted chat; full rationale + invariants in `docs/implementation-notes.md` ("Deep dives"). NOT yet live-tested.
 
 ## Immediate next actions
-1. Dirty for the user to commit; plain-text messages: `Add a Discuss this right-click item that opens a user-led discussion in a side window` + `Give the Compare to right-click item a matching speech-bubble icon`.
-2. Live-test: right-click → "Discuss this" → press 2 → window shows ONLY the opener; send a question there → discussion streams; compare dive still forced-searches, discuss dive obeys the globe.
+1. Dirty for the user to commit (`components/Chat.tsx` + `docs/implementation-notes.md`); plain-text message: `Stop side-window drafts and staged files from leaking across chats on chat switch`.
+2. Live-test: switch chats with a half-typed side draft + staged files → other chat's same-slot dive shows NEITHER; re-clicking the active chat keeps its own drafts.
 3. Still open: cancelling an in-flight stream, chat rename, delete-all; legacy `Deep dive: …` chats clutter the sidebar.
