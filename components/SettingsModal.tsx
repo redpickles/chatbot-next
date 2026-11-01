@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import {
+  CONTEXT_BUDGET_DEFAULT,
+  CONTEXT_BUDGET_MAX,
+  CONTEXT_BUDGET_MIN,
   DEFAULT_BASE_URL,
   FONT_SCALE_DEFAULT,
   FONT_SCALE_MAX,
@@ -26,6 +29,12 @@ interface Props {
   // and the reset button sends FONT_SCALE_DEFAULT back.
   fontScale: number;
   onFontScaleChange: (scale: number) => void;
+  // Context budget (the Settings context slider): the character cap
+  // runStream's trimForWire puts on each REQUEST — state and chat files
+  // keep the whole thread. The slider reports thousands of chars; the
+  // callback gets plain characters.
+  contextBudget: number;
+  onContextBudgetChange: (chars: number) => void;
   // Colour scheme (the Settings picker): the id of the scheme currently
   // applied, shown in the heading and ringed in the grid; the callback a
   // clicked cell fires, which Chat.tsx then persists and repaints with.
@@ -49,6 +58,8 @@ export default function SettingsModal({
   onModelChange,
   fontScale,
   onFontScaleChange,
+  contextBudget,
+  onContextBudgetChange,
   theme,
   onThemeChange,
   connected,
@@ -215,6 +226,30 @@ export default function SettingsModal({
             aria-label="Reset chat text size to the default"
           >
             ↺ Default size
+          </button>
+
+          <div className="field">
+            <label htmlFor="contextBudget">
+              {`Context budget — ${Math.round(contextBudget / 1000)}k chars`}
+            </label>
+            <input
+              id="contextBudget"
+              type="range"
+              min={`${CONTEXT_BUDGET_MIN / 1000}`}
+              max={`${CONTEXT_BUDGET_MAX / 1000}`}
+              step="1"
+              value={`${Math.round(contextBudget / 1000)}`}
+              onChange={(e) =>
+                onContextBudgetChange(Number(e.target.value) * 1000)}
+            />
+          </div>
+
+          <button
+            className="btn"
+            onClick={() => onContextBudgetChange(CONTEXT_BUDGET_DEFAULT)}
+            aria-label="Reset the context budget to the default"
+          >
+            ↺ Default context
           </button>
 
           <p className="scheme-heading">{`Colour scheme — ${themeName(theme)} (click a cell to switch)`}</p>

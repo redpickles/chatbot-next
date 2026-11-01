@@ -182,6 +182,49 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   can never be recovered (those bytes were never stored). `sendMessage`/`sendToSide` became async, send when text is empty
   but files are staged, clear staged files after sending, and title a new chat from `attachments[0].name` when there is no text.
 
+## Context budget and wire trim (`components/Chat.tsx`, `lib/llm.ts`)
+
+- Why it exists: every send used to re-ship the WHOLE thread (every turn, every attachment's inlined text, and every
+  image ever attached — a 1024px JPEG is tens of KB of base64, re-sent forever). Fixed-context servers (Ollama/llama.cpp
+  default 4096 tokens) then 400 "prompt too long" — and because the FAILED user turn stays in state, every later send
+  overflows again, so the chat was bricked permanently; some other servers silently truncate instead and the model
+  answers with amnesia. This was the big "worked yesterday, broken today" failure mode.
+- The trim runs in Chat.tsx `runStream`, ONLY on the copy handed to `fetch("/api/chat")` (module-level `trimForWire` +
+  `trimNote` + `wireImageCharAllowance`). Deliberately NOT in the route: the route's `sentTextChars` (searched-evidence
+  threshold, "Wire details") counts the messages that ARRIVE, so trimming client-side keeps it calibrated for free.
+  Trap if you ever move the trim server-side: recompute `sentTextChars` from the TRIMMED messages, or long chats
+  quietly lose their "searched" chip (actual prompt tokens land far below a stale-high expectation).
+- NEVER MUTATE `upcomingMessages`: its elements are the SAME message objects `chats` state holds and the persist
+  effect writes to `data/storage/`. Dropping an older message's pictures means a SHALLOW COPY (`const { images:
+  _dropped, ...plain } = m`); mutating would silently rewrite the saved chat file — "wire-only" means exactly that.
+- Rules (all cheap, predictable, newest-first):
+  - The NEWEST message never drops or clips, even when it alone exceeds the budget — silently cutting the user's own
+    text would change their question, so an over-budget single turn rides as-is and the server's own error surfaces.
+  - Older turns drop from the OLDEST end (contiguous tail walk).
+  - Only the NEWEST image-bearing message keeps its `images` on the wire; older pictures ride zero cost. "What's in
+    that screenshot from last week?" loses the picture — an accepted trade-off, documented in README.
+  - `⚠ ` `system` bubbles (the app's error channel) never ride the wire at all: they used to be replayed upstream as
+    `system` instructions forever. State keeps them so the window still shows what failed.
+  - When ACTUAL turns fell out (not merely error bubbles), `trimNote` heads the prompt: the model learns its history
+    was cut (honest amnesia instead of guessing) AND the trimmed prompt never starts on an assistant turn, which
+    strict chat templates reject. The route may prepend its own searchNote BEFORE this one — two system messages
+    read fine on llama-family templates.
+  - Short chats ride the EXACT SAME array (identity fast path): nothing dropped, no older pictures, no error bubbles.
+- Budget unit: CONTENT characters (`m.content.length`), not request JSON size. `wireImageCharAllowance` = 8000 budget-
+  chars per KEPT image — vision-token cost is nowhere near base64-chars/3.5, and raw URL length would let one picture
+  eat the whole budget. `CONTEXT_BUDGET_DEFAULT` 12k ≈ 3.5k tokens ≈ HALF the default 4096-token window the chat route's
+  own ≈3.5 chars/token rule of thumb implies, leaving the rest for the reply. The originally proposed 24k–48k was too
+  high: alone it overflows the default context.
+- Settings: a real `<input type="range">` in k-chars units (2–128, step 1 → `onContextBudgetChange(Number×1000)`),
+  "↺ Default context" button, `clampContextBudget` guards state, localStorage key `chatbox.context_budget`
+  (`loadContextBudget`/`saveContextBudget` in lib/llm.ts), Chat.tsx `contextBudget` state + `handleContextBudgetChange`,
+  and `runStream`'s useCallback deps gained `contextBudget`.
+- Deliberately NO auto-learned per-(base, model) cap guess yet: pattern-matching "context too long" 400 texts is brittle
+  per server, and Ollama — the app's default — usually truncates SILENTLY rather than 400s, so a memo would fire rarely.
+  The slider covers the whole range instead.
+- Still unaddressed by design: storage bloat (data URLs still persist, chat files keep growing), single turns alone
+  over budget, and servers truncating BELOW the chosen budget. A "trimmed this send" UI chip is the natural follow-up.
+
 ## Wire details (`app/api/chat/route.ts`)
 
 - Thinking: `ChatRequest.thinking?: boolean`; when present the upstream body gains `think: <bool>` (Ollama's OpenAI-compat
@@ -226,7 +269,7 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   Verified only by reading the served chunk (`if (!loaded || isStreaming) return;` with deps `[chats, loaded, isStreaming]`) —
   never observed on a real streamed reply.
 - `runStream` (shared with `sendMessage`/`sendToSide`) sets `streamingChatId` so the waiting/"Thinking…" indicator shows in the
-  RIGHT window; its deps gained `thinkMode`, `webSearch` and `apiKey`, and `sendMessage`/`sendToSide` already depend on it so they
+  RIGHT window; its deps gained `thinkMode`, `webSearch`, `apiKey` and `contextBudget`, and `sendMessage`/`sendToSide` already depend on it so they
   follow. Thinking mode is state named `thinkMode`, NOT `thinking` — `thinking` is the existing per-stream "reasoning in flight"
   flag that drives "Thinking…".
 - Streaming commits are BATCHED (module constant `commitEveryMs` = 100 in Chat.tsx): deltas accumulate in

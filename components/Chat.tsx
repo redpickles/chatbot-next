@@ -11,12 +11,14 @@ import {
   FONT_SCALE_DEFAULT,
   THINKING_DEFAULT,
   WEB_SEARCH_DEFAULT,
+  CONTEXT_BUDGET_DEFAULT,
   loadBaseUrl,
   loadLegacyChats,
   loadFontScale,
   loadModel,
   loadThinking,
   loadWebSearch,
+  loadContextBudget,
   loadApiKey,
   Message as MessageType,
   saveBaseUrl,
@@ -24,9 +26,11 @@ import {
   saveModel,
   saveThinking,
   saveWebSearch,
+  saveContextBudget,
   saveApiKey,
   clearLegacyChats,
   clampFontScale,
+  clampContextBudget,
   type Chat,
 } from "@/lib/llm";
 import { loadTheme, saveTheme, schemeVars, THEME_DEFAULT } from "@/lib/themes";
@@ -110,7 +114,9 @@ const webButtonLabel = (
 // attachByteCap keeps local-model context bounded. Images take the other
 // path: they are re-encoded (downscaled, JPEG) and sent as data URLs, which
 // the chat route turns into the OpenAI multimodal content form, and kept in
-// the chat file so every later turn still shows the model the same picture.
+// the chat file so the thread still shows the picture under your own message —
+// though trimForWire only RE-SHIPS the newest image-bearing turn's pictures,
+// so old base64 never rides every later request forever (see that comment).
 // The re-encode matters because saving re-posts the whole chat list on every
 // streamed delta — raw base64 of a screenshot would be re-uploaded megabyte
 // by megabyte, token by token.
@@ -285,6 +291,109 @@ const searchMarker = "\u0001";
 // render, so an empty window must keep this one identity.
 const noMessages: MessageType[] = [];
 
+// The WIRE trim: storage and the UI keep the WHOLE thread (browsing a long
+// chat stays perfect), but every request ships a trimmed copy — an unbounded
+// history eventually 400s "prompt too long" on fixed-context servers, and
+// because the failed user turn stays in state every later send overflows
+// too, bricking the chat; other servers truncate silently and answer with
+// amnesia. trimForWire runs ONLY on the copy handed to fetch inside runStream
+// — it never touches stored state. Rules, all cheap and predictable:
+// - The newest message (the turn being asked — dive asks included) is NEVER
+//   dropped: a lone over-budget turn rides as-is, so the user's own text is
+//   never silently clipped (their question would change) and the server's
+//   error surfaces instead.
+// - Older turns drop from the OLDEST end until the rest fits the budget.
+// - Only the most recent image-bearing turn keeps its `images` on the wire —
+//   old pictures re-sent forever are the dominant overflow (see README: a
+//   1024px JPEG is tens of KB of base64). A question about an older picture
+//   keeps its text but loses the picture: an accepted trade-off.
+// - Each KEPT image is charged `wireImageCharAllowance` budget-characters,
+//   not its base64 length: the vision encoder's cost is nowhere near chars/
+//   3.5, and the raw URL length would make one picture eat the whole budget.
+// - Whenever turns drop, a system note at the front says the history was cut
+//   (the model must not answer with amnesia about context it cannot see), and
+//   it doubles as the prompt's first message — after a head-drop a bare
+//   assistant turn up front is what some strict chat templates reject. The
+//   route later puts its own search-note BEFORE this one; two system
+//   messages read fine on llama-family templates.
+// - The budget counts CONTENT characters (≈ 3.5 chars ≈ 1 token — the same
+//   rule of thumb app/api/chat uses for its searched-evidence threshold);
+//   the default sits at ~12k ≈ half of the 4096-token context Ollama and
+//   llama.cpp default to, leaving the other half for the reply. Settings
+//   moves it (see `contextBudget` state + `loadContextBudget` below).
+// - NEVER mutate: the incoming message objects ARE the ones `chats` state
+//   holds and the persist effect writes to data/storage/, so dropping an
+//   image means a SHALLOW COPY. Short chats ride untouched (same array).
+const wireImageCharAllowance = 8000;
+
+const trimNote: MessageType = {
+  role: "system",
+  content:
+    "Earlier turns of this conversation were trimmed away to fit the model's context window — only the messages below are shown, and nothing before them can be recalled. Never mention this trimming; if the answer depends on a cut turn, say you cannot see it instead of guessing.",
+};
+
+const trimForWire = (messages: MessageType[], budget: number): MessageType[] => {
+  if (messages.length === 0) return messages;
+  // The newest image-bearing message is the only one whose pictures ride.
+  let lastImage = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].images?.length) {
+      lastImage = i;
+      break;
+    }
+  }
+  // Cost of message i ON THE WIRE: its text plus, only for the newest
+  // image-bearing one, a flat allowance per picture.
+  const cost = (i: number) =>
+    messages[i].content.length +
+    (i === lastImage ? (messages[i].images?.length ?? 0) * wireImageCharAllowance : 0);
+  // App-error bubbles are the failure channel, never model context: state
+  // keeps them (their window still shows what failed) but they must not be
+  // replayed upstream as `system` instructions forever.
+  const isWireOut = (i: number) =>
+    i !== messages.length - 1 &&
+    messages[i].role === "system" &&
+    messages[i].content.startsWith("⚠");
+  // Walk newest → oldest while the budget holds (reserving the note's own
+  // cost, since dropping TURNS at all adds it). The newest turn always
+  // rides even over budget.
+  let used = 0;
+  let from = messages.length; // first kept index; everything older is dropped
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (isWireOut(i)) continue;
+    const c = cost(i);
+    if (i === messages.length - 1 || used + c <= budget - trimNote.content.length) {
+      used += c;
+      from = i;
+    } else {
+      break; // a contiguous tail: once one turn misses, the older ones do
+    }
+  }
+  // Nothing dropped (turns, error bubbles or older pictures) → ride the exact
+  // same array: the common short-chat path pays nothing extra.
+  const olderPictures = messages.some((m, i) => (m.images?.length ?? 0) > 0 && i !== lastImage);
+  const errorBubbles = messages.some((m, i) => isWireOut(i));
+  if (from === 0 && !olderPictures && !errorBubbles) return messages;
+  // The note only speaks when ACTUAL turns fell out (a pure error-bubble
+  // drop changes nothing the model could have remembered).
+  const lostTurns = messages.some((m, i) => i < from && !isWireOut(i));
+  const kept: MessageType[] = [];
+  if (lostTurns) kept.push(trimNote);
+  for (let i = from; i < messages.length; i += 1) {
+    if (isWireOut(i)) continue;
+    const m = messages[i];
+    if (m.images?.length && i !== lastImage) {
+      // Shallow copy WITHOUT the images field — never mutate the shared
+      // state object (that would rewrite the saved chat file too).
+      const { images: _dropped, ...plain } = m;
+      kept.push(plain);
+    } else {
+      kept.push(m);
+    }
+  }
+  return kept;
+};
+
 // Cadence for runStream's batched streaming commits: text deltas wait this
 // long (ms) before they are committed to `chats`; see the loop's comments.
 const commitEveryMs = 100;
@@ -317,6 +426,11 @@ export default function Chat() {
   // empty string means none, and the proxy routes then keep requests
   // header-free (see app/api/chat + app/api/models).
   const [apiKey, setApiKey] = useState("");
+  // Context budget (the Settings context slider): the character cap trimForWire
+  // puts on each REQUEST. Like the rest of the config it is global and
+  // remembered across launches; the FULL thread always stays in state and on
+  // disk, only the wire copy is cut.
+  const [contextBudget, setContextBudget] = useState(CONTEXT_BUDGET_DEFAULT);
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -391,6 +505,7 @@ export default function Chat() {
     setThinkMode(loadThinking());
     setTheme(loadTheme());
     setWebSearch(loadWebSearch());
+    setContextBudget(loadContextBudget());
     setApiKey(loadApiKey());
 
     const legacy = loadLegacyChats();
@@ -453,6 +568,9 @@ export default function Chat() {
   useEffect(() => {
     saveApiKey(apiKey);
   }, [apiKey]);
+  useEffect(() => {
+    saveContextBudget(contextBudget);
+  }, [contextBudget]);
   // The slider's value reaches the page as a CSS custom property: React's
   // style attribute is typed without custom properties, so it is set on the
   // root element here and `.messages` in globals.css scales bubbles with it.
@@ -547,6 +665,14 @@ export default function Chat() {
     setFontScale(clampFontScale(scale));
   }, []);
 
+  // The context slider reports thousands of characters; clamp so a dragged
+  // value or a hand-edited localStorage key can never push an absurd budget
+  // (below it, every send would trim to nothing; above it, no local server
+  // could ever fit the request anyway).
+  const handleContextBudgetChange = useCallback((chars: number) => {
+    setContextBudget(clampContextBudget(chars));
+  }, []);
+
   const handleTest = useCallback(async () => {
     setTesting(true);
     try {
@@ -611,7 +737,9 @@ export default function Chat() {
   // (main window) and deep dives (side windows). `forceSearch` is for the
   // "Check the web for current info" dive: it asks THIS request for a live web
   // search without touching the globe's toggled state, so the next turn is
-  // unaffected and the dive itself is the only searched one.
+  // unaffected and the dive itself is the only searched one. The request's
+  // COPY of `upcomingMessages` is trimmed to the `contextBudget` (Settings)
+  // by trimForWire — state and disk keep the full thread either way.
   const runStream = useCallback(async (chatId: string, upcomingMessages: MessageType[], forceSearch = false) => {
     setIsStreaming(true);
     setStreamingChatId(chatId);
@@ -634,7 +762,11 @@ export default function Chat() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: upcomingMessages,
+          // The trimmed COPY of the thread goes on the wire (see trimForWire)
+          // — `upcomingMessages` itself, which is also what state keeps,
+          // rides untouched. Long chats therefore stay browsable in full and
+          // a send that no local server can fit never bricks the chat.
+          messages: trimForWire(upcomingMessages, contextBudget),
           baseUrl,
           model: model || undefined,
           // The lightbulb: ask the server to reason (or explicitly not to).
@@ -757,7 +889,7 @@ export default function Chat() {
       setStreamingChatId(null);
       inputRef.current?.focus();
     }
-  }, [baseUrl, model, thinkMode, webSearch, apiKey]);
+  }, [baseUrl, model, thinkMode, webSearch, apiKey, contextBudget]);
 
   const sendMessage = useCallback(async () => {
     const text = input.trim();
@@ -1498,6 +1630,8 @@ export default function Chat() {
         onModelChange={handleModelChange}
         fontScale={fontScale}
         onFontScaleChange={handleFontScaleChange}
+        contextBudget={contextBudget}
+        onContextBudgetChange={handleContextBudgetChange}
         theme={theme}
         onThemeChange={setTheme}
         connected={connected}

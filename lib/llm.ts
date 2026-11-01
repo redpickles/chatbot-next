@@ -27,6 +27,7 @@ export const STORAGE_KEYS = {
   theme: "chatbox.theme",
   webSearch: "chatbox.web_search",
   apiKey: "chatbox.api_key",
+  contextBudget: "chatbox.context_budget",
 } as const;
 
 // Thinking mode (the lightbulb next to Send): asking for it is what makes
@@ -50,6 +51,22 @@ export const FONT_SCALE_DEFAULT = 1;
 export function clampFontScale(scale: number): number {
   if (!Number.isFinite(scale)) return FONT_SCALE_DEFAULT;
   return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, scale));
+}
+
+// Character budget for what goes on the wire: runStream trims every request to
+// this many characters of content (storage and chat files keep the FULL thread
+// — only the request is cut, see trimForWire in Chat.tsx). Local servers have
+// fixed context windows (Ollama and llama.cpp default to 4096 tokens ≈ 14k
+// chars at the ≈3.5 chars/token rule the chat route already uses), so the
+// default sits at roughly HALF a default window, leaving the rest for the
+// reply; bigger-window servers slide it up, tiny ones down.
+export const CONTEXT_BUDGET_DEFAULT = 12_000;
+export const CONTEXT_BUDGET_MIN = 2_000;
+export const CONTEXT_BUDGET_MAX = 128_000;
+
+export function clampContextBudget(budget: number): number {
+  if (!Number.isFinite(budget)) return CONTEXT_BUDGET_DEFAULT;
+  return Math.min(CONTEXT_BUDGET_MAX, Math.max(CONTEXT_BUDGET_MIN, budget));
 }
 
 export const DEFAULT_BASE_URL = "http://localhost:11434";
@@ -128,6 +145,19 @@ export function loadWebSearch(): boolean {
 export function saveWebSearch(webSearch: boolean): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(STORAGE_KEYS.webSearch, webSearch ? "1" : "0");
+}
+
+// Context budget is a number, so it is stored as text and re-parsed on load;
+// absent or garbage means the default.
+export function loadContextBudget(): number {
+  if (typeof window === "undefined") return CONTEXT_BUDGET_DEFAULT;
+  const raw = window.localStorage.getItem(STORAGE_KEYS.contextBudget);
+  return raw === null ? CONTEXT_BUDGET_DEFAULT : clampContextBudget(Number(raw));
+}
+
+export function saveContextBudget(budget: number): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STORAGE_KEYS.contextBudget, String(clampContextBudget(budget)));
 }
 
 // API key for OpenAI-compatible servers that want one (llama.cpp/vLLM
