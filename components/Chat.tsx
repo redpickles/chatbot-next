@@ -285,6 +285,10 @@ const searchMarker = "\u0001";
 // render, so an empty window must keep this one identity.
 const noMessages: MessageType[] = [];
 
+// Cadence for runStream's batched streaming commits: text deltas wait this
+// long (ms) before they are committed to `chats`; see the loop's comments.
+const commitEveryMs = 100;
+
 export default function Chat() {
   const [baseUrl, setBaseUrl] = useState<string>(DEFAULT_BASE_URL);
   const [model, setModel] = useState<string | null>(null);
@@ -653,23 +657,39 @@ export default function Chat() {
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+      // A state commit per chunk used to re-render the bubble and make
+      // react-markdown re-parse the WHOLE accumulated reply every time —
+      // work growing quadratically with reply length. Commits are batched:
+      // deltas accumulate locally (the markers are single raw bytes, so
+      // TextDecoder's streaming mode never splits one: it only holds back
+      // incomplete multibyte sequences, and neither marker is ever model
+      // text — stripping each delta is as correct as re-scanning the whole
+      // buffer; the seen* latches below replay that scan's stickiness on
+      // every commit so the Thinking indicator and searched chip cannot
+      // drop mid-stream). `setThinking` is committed at the same cadence:
+      // its old guard fired on every chunk (hasMarker was sticky), and
+      // ANY Chat state change re-renders every plain Markdown component,
+      // so throttling only setChats would have changed nothing visible.
+      // Indicator transitions (first Thinking seen, first visible text,
+      // first searched marker) still commit right away, so nothing lags;
+      // only plain text growth waits for commitEveryMs.
+      let visible = "";
+      let seenThinking = false;
+      let seenSearch = false;
+      // What the last commit already carried, so a commit is skipped when
+      // nothing changed and the message object identity stays intact.
+      let pushed = "";
+      let pushedThinking = false;
+      let pushedSearch = false;
 
-        // The proxy marks reasoning deltas with NUL bytes, which are rendered
-        // nowhere: while one is seen the reply has no content yet, so the
-        // bubble shows "Thinking..."; once text arrives it stops. The \x01
-        // searched marker is likewise never model text — it stamps the
-        // message with the searched chip, kept with the chat.
-        const hasMarker = buffer.includes(thinkingMarker);
-        const hasSearch = buffer.includes(searchMarker);
-        const visible = buffer.replaceAll(thinkingMarker, "").replaceAll(searchMarker, "");
-        if (hasMarker || visible !== "") setThinking(hasMarker && visible === "");
-
+      // One commit: replace the streaming bubble with all text received so
+      // far and merge the latched flags; the thinking flag is Chat-level
+      // state (it drives the waiting indicator on that bubble), not part
+      // of the message, so it rides the same flush.
+      const flush = () => {
+        pushed = visible;
+        pushedSearch = seenSearch;
         setChats((prev) =>
           prev.map((c) =>
             c.id === chatId
@@ -677,14 +697,47 @@ export default function Chat() {
                   ...c,
                   messages: c.messages.map((m, i) =>
                     i === c.messages.length - 1
-                      ? { ...m, content: visible, ...(hasSearch ? { searched: true } : {}) }
+                      ? { ...m, content: visible, ...(seenSearch ? { searched: true } : {}) }
                       : m,
                   ),
                 }
               : c,
           ),
         );
+        const wantedThinking = seenThinking && visible === "";
+        if (wantedThinking !== pushedThinking) {
+          setThinking(wantedThinking);
+          pushedThinking = wantedThinking;
+        }
+      };
+
+      let lastCommit = performance.now();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const delta = decoder.decode(value, { stream: true });
+        if (delta.includes(thinkingMarker)) seenThinking = true;
+        if (delta.includes(searchMarker)) seenSearch = true;
+        visible += delta.replaceAll(thinkingMarker, "").replaceAll(searchMarker, "");
+
+        const textGrew = visible.length > pushed.length;
+        const searchFlipped = seenSearch && !pushedSearch;
+        const thinkingChanged = (seenThinking && visible === "") !== pushedThinking;
+        if (!textGrew && !searchFlipped && !thinkingChanged) continue;
+        const immediate = thinkingChanged || searchFlipped || pushed === "";
+        if (immediate || performance.now() - lastCommit >= commitEveryMs) {
+          flush();
+          lastCommit = performance.now();
+        }
       }
+
+      // Guaranteed final commit at loop exit — inside the try, BEFORE
+      // `finally` flips `isStreaming`: both state changes then land in one
+      // batch, and the chats-save effect (which bails while streaming)
+      // posts exactly ONCE per reply, carrying the full text. A flush after
+      // the flip would first POST a truncated reply and break that contract.
+      flush();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // Replace the empty assistant bubble with an error message.

@@ -12,7 +12,7 @@ Chatbot Next — Next.js 15 / React 19 chat UI for any local OpenAI-compatible L
 `docs/implementation-notes.md` — non-obvious decisions and traps; `docs/testing.md` — mock-LLM recipes and browser/CDP traps, read before testing.
 
 ## Status & Constraints
-- Status verified now: leak fix type-checks clean (`npx tsc -p tsconfig.json` 0). Dirty now: `components/Chat.tsx` (leak fix), `docs/implementation-notes.md` (its recipe), ai_state.md.
+- Status verified now: streaming-perf + leak fixes type-check clean (`npx tsc -p tsconfig.json` 0). Dirty now: `components/Chat.tsx` (leak fix + stream batch), `components/Markdown.tsx` (render memo), `docs/implementation-notes.md` (both recipes), ai_state.md.
 - README documents every shipped feature; `git log` is its index — never re-implement.
 - NEVER commit/stage/amend. Bump the version only for a real release, in `lib/version.ts` only; hand the user a plain-text commit message (no git commands).
 - Never `npm run build` while the user's `next dev` owns :3001 — both read `.next`, and rebuilding makes its pages 500 and lose CSS.
@@ -34,7 +34,9 @@ The invariants that break silently if touched; everything deeper lives in `docs/
 - (committed earlier) 0.1.2.5 release: "Discuss this" dive + speech-bubble icon on "Compare to"; README, `lib/version.ts` history and impl notes carry all details; menu = 8 items, geometry untouched since.
 - **Side-window draft cross-chat leak FIXED** (this session): `sideDrafts`/`sideAttachments` are slot-keyed, so chat A's half-typed dive draft (or staged files) was visible in — and Enter/Send fired it into — chat B's same-slot dive. `handleSelectChat` now clears both on a real switch (guard `activeChatId !== id`); `handleDeleteChat` clears only for the ACTIVE deleted chat; full rationale + invariants in `docs/implementation-notes.md` ("Deep dives"). NOT yet live-tested.
 
+- **Streaming re-render batched** (this session): per-chunk `setChats`/`setThinking` re-parsed the whole growing reply via react-markdown (quadratic). Fix: runStream accumulates deltas + `flush()` (setChats AND setThinking on one ~100ms cadence, module const `commitEveryMs`) with a guaranteed final flush INSIDE the try, before `finally` flips `isStreaming` — that keeps the chats-save ONE-POST contract carrying FULL text. `Markdown.tsx` memoizes its subtree per bubble on `content` (react-markdown 9.1.0 has NO pipeline factory — verified in installed lib). Indicator transitions flush immediately. Full rationale in `docs/implementation-notes.md` ("Persist and streaming"). NOT yet live-tested.
+
 ## Immediate next actions
-1. Dirty for the user to commit (`components/Chat.tsx` + `docs/implementation-notes.md`); plain-text message: `Stop side-window drafts and staged files from leaking across chats on chat switch`.
-2. Live-test: switch chats with a half-typed side draft + staged files → other chat's same-slot dive shows NEITHER; re-clicking the active chat keeps its own drafts.
+1. Dirty for the user to commit (`Chat.tsx` + `Markdown.tsx` + impl notes); suggested plain-text messages: `Batch streamed text into ~10/s state commits and memoize markdown rendering` (mention the still-uncommitted side-draft leak fix shares Chat.tsx; use its message `Stop side-window drafts and staged files from leaking across chats on chat switch` if committing separately).
+2. Live-test (mock-LLM recipes, `docs/testing.md`): long streamed reply stays smooth; reload after reply → full text; exactly ONE `POST /api/chats` per reply; Thinking… instant with markers, searched chip stamps; multi-byte text survives streaming; scroll keeps tracking bottom.
 3. Still open: cancelling an in-flight stream, chat rename, delete-all; legacy `Deep dive: …` chats clutter the sidebar.

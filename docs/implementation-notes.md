@@ -229,6 +229,28 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   RIGHT window; its deps gained `thinkMode`, `webSearch` and `apiKey`, and `sendMessage`/`sendToSide` already depend on it so they
   follow. Thinking mode is state named `thinkMode`, NOT `thinking` — `thinking` is the existing per-stream "reasoning in flight"
   flag that drives "Thinking…".
+- Streaming commits are BATCHED (module constant `commitEveryMs` = 100 in Chat.tsx): deltas accumulate in
+  locals (`visible`, latched `seenThinking`/`seenSearch`) and only `flush()` pushes them into `chats`
+  + `setThinking`, ~10/s instead of per chunk. Two traps make this more than "just throttle setChats":
+  (1) the old `setThinking(hasMarker || …)` guard fired EVERY chunk once any marker was seen (the
+  includes/replaceAll scans ran over the WHOLE accumulated buffer, so `hasMarker` was sticky) and ANY
+  Chat state change re-renders every plain Markdown component — throttling only setChats left that churn
+  intact; (2) the flush at loop exit must sit INSIDE the try, before `finally` flips `isStreaming` —
+  both land in one batch, so the chats-save effect still posts exactly ONCE per reply WITH the full
+  text; flushing after the flip would first POST a truncated reply. Indicator transitions (first
+  Thinking, first visible text, first searched marker) flush immediately, so nothing visual lags;
+  nothing flushes when nothing changed. Per-delta marker strip ≡ whole-buffer scan: both markers are
+  single raw bytes and TextDecoder `{stream:true}` only holds back incomplete MULTIBYTE sequences.
+  Mid-reply tab-close trade-off unchanged.
+- `Markdown.tsx` is now a HOOK component memoizing its subtree on `content` (one `useState` pair per
+  bubble): react-markdown 9.x has NO factory to hoist a configured pipeline once — the module only
+  exports the render function, and it rebuilds the remark→rehype→sanitize processor inside EVERY call
+  (verified in the installed lib). Without the memo, every unrelated Chat re-render (every streamed
+  commit, composer keystrokes, theme/context-menu state) re-parsed EVERY displayed assistant reply.
+  With it, a bubble rebuilds+parses only when its own text changed — during streaming ≈ once per
+  throttled commit, while typing 0×. `Message.tsx` swaps placeholder↔Markdown children on `content
+  === ""`, so a streaming bubble's first parse gets a FRESH instance — fine; the hook-count gotcha is
+  Chat.tsx's SettingsModal early return, not this file (hooks here are unconditional, count 2).
 - Window scroll: side windows used to share one scroll effect keyed on `chats`, which changes for every streamed token in ANY
   window, re-pinning idle windows to the bottom and trapping their scroll. Now one effect per window keyed on that window's own
   messages (`sideMessages` derived with the same dive lookup as `sideWindows`); a streaming reply replaces only its own chat
