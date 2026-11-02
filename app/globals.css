@@ -515,6 +515,19 @@ textarea {
   margin-right: 6px;
 }
 
+/* Math (KaTeX renders it; see public/katex and components/Markdown). A
+   display formula is one unbreakable nowrap line, so a wide one would push the
+   bubble past the window; overflow-x gives it a sideways scrollbar inside its
+   own box the way a <pre> code block does. overflow-x: auto also makes the box
+   vertical-scrollable, so the padding is what keeps tall fractions and \sum
+   limits from being clipped — padding plus margin still adds up to KaTeX's own
+   1em of surrounding space. Inline math ($x$) stays as KaTeX lays it out. */
+.markdown .katex-display {
+  overflow-x: auto;
+  padding: 0.45em 0;
+  margin: 0.55em 0;
+}
+
 .empty {
   flex: 1;
   display: grid;

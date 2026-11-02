@@ -316,3 +316,62 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   ONLY while `content === ""` — otherwise it hid streamed text.
 - The user's `launch.bat` window IS the server console: the old `start "title" cmd /c npm run dev` minimized the window, so re-runs
   died EADDRINUSE unseen → "page has no CSS". It was renamed `chatbot_next.bat`.
+
+## Math rendering (`components/Markdown.tsx`, `app/layout.tsx`, `public/katex/`)
+
+- LaTeX an LLM writes (`$…$`, `$$…$$`) used to render as literal text AND have its underscores eaten by
+  gfm as `<em>` (the KV-cache reply printed "K₁*and*V*" italic runs where `$\text{K}_1$ and $\text{V}_…$`
+  was meant). Fixed by adding `remark-math` 6.0.0 + `rehype-katex` 7.0.1 — the pair for react-markdown
+  9.1.0 (version pairing matters: remark-math 5 / rehype-katex 6 are the react-markdown 8 generation).
+- `micromark-extension-math/lib/syntax.js` registers the construct on the `$` character ONLY
+  (`flow: {36: mathFlow}, text: {36: mathText}`), so the bracket forms `\(…\)` / `\[…\]` that some
+  models emit are NOT math and stay literal text. Supporting them would mean a second, custom math
+  construct; not worth the risk today — the fix is the `$` form, which is what `$…$`-style models send.
+- PLUGIN ORDER IS THE SAFETY CONTRACT: `rehypePlugins={[sanitize, [katex, katexOptions]]}`. sanitize
+  whitelists everything the model wrote, THEN katex replaces the still-marked math nodes with its own
+  markup. Reversing the order breaks rendering — KaTeX's output needs `<svg>` and `style` attributes
+  that `rehype-sanitize`'s allowlist strips. Sanitizing after katex would therefore be a silent
+  correctness bug, not a security win: KaTeX emits a fixed vocabulary (spans + class names), so there
+  is nothing for model text to smuggle through that side door.
+- KaTeX's html spans DO carry inline `style="height: 0.8333em; vertical-align: -0.15em;"` attributes,
+  and the math only lays out because React passes a string `style` straight through to the DOM
+  (it only converts an object `style`). Verified in the live DOM, where the subscripts sit at the
+  KaTeX-computed offsets.
+- `katexOptions = { output: "html", strict: "ignore" }`: `output: "html"` drops KaTeX's MathML twin
+  (its own stylesheet hides it anyway, and React would have built those `<math>`/`<semantics>` tags
+  in the HTML namespace, so keeping it is dead DOM); `strict: "ignore"` stops KaTeX logging a
+  warning per ad-hoc macro the models emit — one console line per throttled stream commit otherwise.
+- Stylesheet + fonts are VENDORED at repo-root `public/katex/` — NOT `app/public/`: dev resolves
+  static assets per request against `path.join(opts.dir, "public")`
+  (`node_modules/next/dist/server/lib/router-utils/filesystem.js`), and `opts.dir` is this project
+  root, so `app/public/…` 404s while `public/…` serves. `app/layout.tsx` adds
+  `<link rel="stylesheet" href="/katex/katex.min.css">`; the CSS's own `url(fonts/…)` then resolves
+  to `/katex/fonts/…`. Verified against the running dev server: CSS 200 (251 rules), font
+  `KaTeX_Main-Regular.woff2` 200.
+- That stylesheet is LINKED from `app/layout.tsx`, deliberately NOT `@import`ed into `app/globals.css`:
+  a CSS `@font-face` `src: url(…)` resolves against the FILE THAT DECLARES IT, so pulling the copy under
+  `app/public/` into Tailwind's `@import` chain rebased the urls and the browser asked for
+  `/fonts/KaTeX_*.woff2` — every face 404ed and each formula silently fell back to the UI font (math
+  looked typeset-ish but wore the chat font). Linked at the document head instead, the urls resolve as
+  `/katex/fonts/…` and serve: confirmed live, a `.katex` span computed `KaTeX_Main` first,
+  `document.fonts.load("400 1em KaTeX_Main","K")` reported `loaded`, and that woff2 came back 200 —
+  while a page with no formulas requested no KaTeX font at all, only the 21 KB stylesheet.
+- Regenerating the vendored copy (only needed if KaTeX is upgraded): read
+  `node_modules/katex/dist/katex.min.css`, delete the two fallback src entries per `@font-face`
+  with `/,\s*url\(fonts\/[^)]*\.(?:woff|ttf)\)\s*format\("[^"]*"\)/g` (minified, so the separator is
+  `,url(` — a space in the pattern matches nothing), then copy each remaining `url(fonts/…)` file
+  from that dist into `public/katex/fonts/`. That is 20 woff2 files / ~254 KB instead of 60 files /
+  ~1.05 MB. `font-display: block` + the browser's own font matching mean a chat with no math
+  downloads only the 22 KB CSS: observed in `document.fonts`, only `KaTeX_Main` was loaded and the
+  other 19 faces stayed unloaded while the KV-cache reply was on screen.
+- remark-math's `$…$` grammar allows SPACES and a single line break between the delimiters, so prose
+  like "it costs $5 and $10" (or "5$ and 10$") DOES become one math run. That is remark-math's
+  documented behavior, not a bug in our wiring: `micromark-extension-math/lib/math-text.js` `between`
+  state loops over spaces/line endings. `singleDollarTextMath: false` would silence it but also turns
+  off the single-`$` form LLMs use most, so the default rides.
+- globals.css gives display math (`$$…$$`) its own sideways scroller, mirroring how `.markdown pre`
+  already handles an over-long code line: a KaTeX display block is `white-space: nowrap`, so without
+  it the bubble is pushed past the window (the same layout trap as `min-width: 0` on `.msg .bubble`).
+  The padding/margin split (0.45em + 0.55em = KaTeX's own 1em) exists because `overflow-x: auto`
+  makes `overflow-y` scrollable too, and tall fractions/`\\sum` limits stick out vertically.
+  Inline math is left as KaTeX lays it out.

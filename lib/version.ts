@@ -10,4 +10,6 @@
 // composer work shipped, and 0.1.2.0 shipped with the Settings colour schemes.
 // 0.1.2.5 ships the waiting dives: "Compare to" and "Discuss this" hold the
 // side window open until the user's next send, both with speech-bubble icons.
-export const appVersion = "0.1.2.5";
+// 0.1.2.6 renders the LaTeX LLMs write ($…$, $$…$$) as real math with KaTeX
+// instead of mangling it as italic markdown text.
+export const appVersion = "0.1.2.6";
