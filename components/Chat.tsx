@@ -668,20 +668,27 @@ export default function Chat() {
   const handleSaveConnection = useCallback((name: string, url: string, key: string) => {
     const trimmedName = name.trim();
     if (!trimmedName) return;
-    setBaseUrl(url.trim() || DEFAULT_BASE_URL);
-    setApiKey(key);
     const target = connections.find((c) => c.id === activeConnectionId);
+    // Resolve the effective URL ONCE so the live mirror and the saved entry
+    // can never disagree: this same value feeds setBaseUrl AND the entry below.
+    // (Splitting them was a real trap: defaulting only the mirror let a field
+    // blanked mid-rename reset the live app to localhost while the entry kept
+    // its real URL — SettingsModal's mirror effect then repainted the field
+    // with the default, and the next Save baked localhost into the saved list.)
+    // `||` on target?.baseUrl also defaults it when a hand-edited saved entry
+    // somehow holds an empty URL, so baseUrl state can never end up empty.
+    const next = url.trim() || target?.baseUrl || DEFAULT_BASE_URL;
+    setBaseUrl(next);
+    setApiKey(key);
     if (target) {
-      const baseUrl = url.trim() || target.baseUrl;
       setConnections(
         connections.map(
           (c) =>
-            c.id === activeConnectionId ? { ...c, name: trimmedName, baseUrl, apiKey: key } : c,
+            c.id === activeConnectionId ? { ...c, name: trimmedName, baseUrl: next, apiKey: key } : c,
         ),
       );
     } else {
-      const baseUrl = url.trim() || DEFAULT_BASE_URL;
-      const created = { id: crypto.randomUUID(), name: trimmedName, baseUrl, apiKey: key };
+      const created = { id: crypto.randomUUID(), name: trimmedName, baseUrl: next, apiKey: key };
       setConnections([...connections, created]);
       setActiveConnectionId(created.id);
     }
