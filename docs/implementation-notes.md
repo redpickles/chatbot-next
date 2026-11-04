@@ -112,7 +112,12 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   both dives coexist only when the target is the OTHER slot, and only the target slot's occupant is replaced).
 - The chooser's keyboard pick is a document-level `keydown` listener added by an effect; the composer is
   `disabled` while choosing and re-focused by an effect after close. Esc cancels, "1" only shows a note
-  (the main window cannot be replaced), "2"/"3" pick.
+  (the main window cannot be replaced), "2"/"3" pick. The listener `preventDefault`s EVERY plain key
+  while the chooser is open (modifier combos excepted, so Alt+2/§ keeps its browser default) — the pick
+  itself happens mid-keystroke: the state flush re-enables and re-focuses the textarea before the
+  character's default action lands, and browsers that never blur a focused `disabled` textarea still
+  hold its caret at keydown, so without the cancel the picked digit types itself into the draft
+  (the reported bug: 2/3 showing up in the current message box).
 
 ## Composer geometry (`app/globals.css`, `components/Chat.tsx`)
 

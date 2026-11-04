@@ -1348,9 +1348,18 @@ export default function Chat() {
     const { text, from, mode } = picker;
     let handled = false;
     const onKey = (e: KeyboardEvent) => {
-      // Key repeat fires several events before the state flush dismisses the
-      // chooser, and Alt+2/§ etc. must not pick — hence the guards.
-      if (handled || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Alt+2/§ etc. must not pick — and their browser default stays alone.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // A plain keystroke never types into a composer while the chooser is
+      // open, and the pick's own digit is the dangerous case: the state
+      // flush re-enables AND re-focuses the textarea mid-keystroke — before
+      // the character's default action lands — and a textarea some browsers
+      // never blur on `disabled` still holds its caret even at keydown.
+      // Cancelling the keypress here is what keeps 1/2/3 out of the draft.
+      e.preventDefault();
+      // Key repeat fires several events before the state flush removes the
+      // listener; only the first one picks.
+      if (handled || e.repeat) return;
       if (e.key === "Escape") {
         setPicker(null);
         return;
