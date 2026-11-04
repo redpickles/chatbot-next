@@ -12,26 +12,27 @@ import {
   THINKING_DEFAULT,
   WEB_SEARCH_DEFAULT,
   CONTEXT_BUDGET_DEFAULT,
-  loadBaseUrl,
+  loadConnections,
   loadLegacyChats,
   loadFontScale,
   loadModel,
   loadThinking,
   loadWebSearch,
   loadContextBudget,
-  loadApiKey,
+  loadActiveConnection,
   Message as MessageType,
-  saveBaseUrl,
+  saveConnections,
   saveFontScale,
   saveModel,
   saveThinking,
   saveWebSearch,
   saveContextBudget,
-  saveApiKey,
+  saveActiveConnection,
   clearLegacyChats,
   clampFontScale,
   clampContextBudget,
   type Chat,
+  type Connection,
 } from "@/lib/llm";
 import { loadTheme, saveTheme, schemeVars, THEME_DEFAULT } from "@/lib/themes";
 import { appVersion } from "@/lib/version";
@@ -421,10 +422,17 @@ export default function Chat() {
   // the effect below writes its custom properties onto the root element, so
   // every --var in globals.css ( Settings modal included) repaints to it.
   const [theme, setTheme] = useState(THEME_DEFAULT);
-  // API key (Settings field): for OpenAI-compatible servers that demand one.
-  // Global like the rest of the config, remembered across launches; the
-  // empty string means none, and the proxy routes then keep requests
-  // header-free (see app/api/chat + app/api/models).
+  // Connections (the Settings "Connection" panel): named base URLs, each with
+  // its OWN API key, for the several machines the user connects to. Switching
+  // is one click and each server keeps its own key, so nothing is copy/pasted
+  // between them. The active one's baseUrl+apiKey are mirrored into the baseUrl
+  // and apiKey state below so the whole downstream path (proxy requests, run
+  // Stream, Test connection, model loading) stays exactly as it was.
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [activeConnectionId, setActiveConnectionId] = useState<string>("");
+  // API key (the active connection's): for OpenAI-compatible servers that
+  // demand one. Mirrored from the active Connection so the proxy routes can
+  // keep requests header-free when it is empty (see app/api/chat + models).
   const [apiKey, setApiKey] = useState("");
   // Context budget (the Settings context slider): the character cap trimForWire
   // puts on each REQUEST. Like the rest of the config it is global and
@@ -499,14 +507,22 @@ export default function Chat() {
   // files; chats still sitting under the old localStorage key are written into
   // those files once and the key is dropped, so this migration never repeats.
   useEffect(() => {
-    setBaseUrl(loadBaseUrl());
+    const loadedConnections = loadConnections();
+    setConnections(loadedConnections);
+    const savedActive = loadActiveConnection();
+    const activeConn =
+      loadedConnections.find((c) => c.id === savedActive) ?? loadedConnections[0];
+    if (activeConn) {
+      setActiveConnectionId(activeConn.id);
+      setBaseUrl(activeConn.baseUrl);
+      setApiKey(activeConn.apiKey);
+    }
     setModel(loadModel());
     setFontScale(loadFontScale());
     setThinkMode(loadThinking());
     setTheme(loadTheme());
     setWebSearch(loadWebSearch());
     setContextBudget(loadContextBudget());
-    setApiKey(loadApiKey());
 
     const legacy = loadLegacyChats();
     fetch("/api/chats")
@@ -548,8 +564,8 @@ export default function Chat() {
     void pushChats(chats).catch(() => undefined);
   }, [chats, loaded, isStreaming]);
   useEffect(() => {
-    saveBaseUrl(baseUrl);
-  }, [baseUrl]);
+    saveConnections(connections);
+  }, [connections]);
   useEffect(() => {
     if (model) saveModel(model);
   }, [model]);
@@ -566,8 +582,8 @@ export default function Chat() {
     saveTheme(theme);
   }, [theme]);
   useEffect(() => {
-    saveApiKey(apiKey);
-  }, [apiKey]);
+    saveActiveConnection(activeConnectionId);
+  }, [activeConnectionId]);
   useEffect(() => {
     saveContextBudget(contextBudget);
   }, [contextBudget]);
@@ -642,22 +658,79 @@ export default function Chat() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const handleSaveBaseUrl = useCallback((url: string) => {
-    setBaseUrl(url);
-    saveBaseUrl(url);
-  }, []);
+  // Save the SELECTED connection in one action: write the name, base URL and
+  // API key currently in the fields straight into that entry of the list, and
+  // mirror the pair into the baseUrl/apiKey state the rest of the app sends to
+  // the proxy. The name is required (a blank name is ignored, the field stays
+  // filled with the connection's current name). A blank URL keeps the existing
+  // one; a blank key means "none". If somehow no active entry exists (fresh app,
+  // user hit Save before any Add), create one so the values still land.
+  const handleSaveConnection = useCallback((name: string, url: string, key: string) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    setBaseUrl(url.trim() || DEFAULT_BASE_URL);
+    setApiKey(key);
+    const target = connections.find((c) => c.id === activeConnectionId);
+    if (target) {
+      const baseUrl = url.trim() || target.baseUrl;
+      setConnections(
+        connections.map(
+          (c) =>
+            c.id === activeConnectionId ? { ...c, name: trimmedName, baseUrl, apiKey: key } : c,
+        ),
+      );
+    } else {
+      const baseUrl = url.trim() || DEFAULT_BASE_URL;
+      const created = { id: crypto.randomUUID(), name: trimmedName, baseUrl, apiKey: key };
+      setConnections([...connections, created]);
+      setActiveConnectionId(created.id);
+    }
+  }, [connections, activeConnectionId]);
 
   const handleModelChange = useCallback((next: string) => {
     setModel(next);
     saveModel(next);
   }, []);
 
-  // The Settings API key: an empty string clears it (saveApiKey removes the
-  // key, so requests go back to their header-free plain shape).
-  const handleApiKeyChange = useCallback((key: string) => {
-    setApiKey(key);
-    saveApiKey(key);
-  }, []);
+  // Fast switch: repoint the whole app at another saved connection in one click.
+  // Its baseUrl and key become the active pair; every other connection keeps its
+  // own key untouched, so nothing is copy/pasted between machines.
+  const handleSwitchConnection = useCallback((id: string) => {
+    const target = connections.find((c) => c.id === id);
+    if (!target) return;
+    setActiveConnectionId(id);
+    setBaseUrl(target.baseUrl);
+    setApiKey(target.apiKey);
+  }, [connections]);
+
+  // Add a NEW connection from the name/URL/key currently in the fields and make
+  // it active. The name is required — a blank name is ignored (no nameless
+  // connections). The previously active connection keeps its OWN saved values
+  // untouched, so Add never overwrites a machine you already added.
+  const handleAddConnection = useCallback((name: string, url: string, key: string) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    const baseUrl = url.trim() || DEFAULT_BASE_URL;
+    const created = { id: crypto.randomUUID(), name: trimmedName, baseUrl, apiKey: key };
+    setConnections([...connections, created]);
+    setActiveConnectionId(created.id);
+    setBaseUrl(created.baseUrl);
+    setApiKey(created.apiKey);
+  }, [connections]);
+
+  // Forget a connection (drop its saved URL+key). If it was the active one, fall
+  // back to whatever connection remains so the app always has one pointed at.
+  const handleDeleteConnection = useCallback((id: string) => {
+    const rest = connections.filter((c) => c.id !== id);
+    if (rest.length === connections.length) return;
+    setConnections(rest);
+    if (id === activeConnectionId) {
+      const nextActive = rest[0];
+      setActiveConnectionId(nextActive ? nextActive.id : "");
+      setBaseUrl(nextActive ? nextActive.baseUrl : DEFAULT_BASE_URL);
+      setApiKey(nextActive ? nextActive.apiKey : "");
+    }
+  }, [connections, activeConnectionId]);
 
   // The slider already lands inside the allowed range, but clamp anyway so a
   // dragged value or a hand-edited localStorage key cannot skew the layout.
@@ -1622,9 +1695,14 @@ export default function Chat() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         baseUrl={baseUrl}
-        onBaseUrlChange={handleSaveBaseUrl}
         apiKey={apiKey}
-        onApiKeyChange={handleApiKeyChange}
+        connectionName={connections.find((c) => c.id === activeConnectionId)?.name ?? ""}
+        onSaveConnection={handleSaveConnection}
+        connections={connections}
+        activeConnectionId={activeConnectionId}
+        onSwitchConnection={handleSwitchConnection}
+        onAddConnection={handleAddConnection}
+        onDeleteConnection={handleDeleteConnection}
         model={model ?? ""}
         models={models}
         onModelChange={handleModelChange}

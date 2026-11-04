@@ -1055,6 +1055,46 @@ textarea {
   border-radius: 11px;
 }
 
+/* A saved connection, listed so the user can click one to switch. Each pill
+   shows its name, base URL and a masked key; the active one is ringed in the
+   accent so it is obvious which server the chat is talking to right now. */
+.connection-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.connection-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 9px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.connection-row.current {
+  border: 2px solid var(--accent);
+}
+
+.connection-name {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.connection-url {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.connection-key {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .scheme-window {
   align-self: stretch;
   display: flex;

@@ -9,19 +9,39 @@ import {
   FONT_SCALE_DEFAULT,
   FONT_SCALE_MAX,
   FONT_SCALE_MIN,
+  type Connection,
 } from "@/lib/llm";
 import { SCHEMES, themeName } from "@/lib/themes";
+
+// Show a saved connection's key without revealing it whole, so several servers'
+// keys can be listed at once without pasting any of them back out. The active
+// one's real value is still editable in the API key field below.
+function maskKey(key: string): string {
+  if (!key) return "no key";
+  if (key.length <= 5) return "••••••";
+  return `${key.slice(0, 3)}…${key.slice(-2)}`;
+}
 
 interface Props {
   open: boolean;
   onClose: () => void;
   baseUrl: string;
-  onBaseUrlChange: (url: string) => void;
-  // API key (the Settings field): empty = none. The callback fires on Enter
-  // in the field or the Save button; Chat.tsx stores it and the proxy routes
-  // then send it upstream as a Bearer Authorization header.
   apiKey: string;
-  onApiKeyChange: (key: string) => void;
+  // The SELECTED (active) connection's name — shown in the Name field so the
+  // user can rename it, and required by Save/Add (a blank name is refused).
+  connectionName: string;
+  // Saved connections (the Settings "Connection" panel): named base URLs, each
+  // carrying its OWN API key, for the several machines the user connects to. The
+  // baseUrl+apiKey+connectionName props above are the ACTIVE one's values (what
+  // the three edit fields show). Save/Add act on the whole connection at once
+  // (name + URL + key together), never per-field; the callbacks below add/switch/
+  // save/forget an entry in Chat.tsx's list, which then repaints this panel.
+  connections: Connection[];
+  activeConnectionId: string;
+  onSwitchConnection: (id: string) => void;
+  onSaveConnection: (name: string, url: string, key: string) => void;
+  onAddConnection: (name: string, url: string, key: string) => void;
+  onDeleteConnection: (id: string) => void;
   model: string;
   models: string[];
   onModelChange: (model: string) => void;
@@ -50,9 +70,14 @@ export default function SettingsModal({
   open,
   onClose,
   baseUrl,
-  onBaseUrlChange,
   apiKey,
-  onApiKeyChange,
+  connectionName,
+  connections,
+  activeConnectionId,
+  onSwitchConnection,
+  onSaveConnection,
+  onAddConnection,
+  onDeleteConnection,
   model,
   models,
   onModelChange,
@@ -67,9 +92,11 @@ export default function SettingsModal({
   testing,
   onClearChat,
 }: Props) {
-  // What the two text fields show and what their Enter/Save buttons send. They
-  // start from the incoming prop, and are re-synced with it by the hook below as
-  // well — useState alone is not enough here, see that hook's note.
+  // What the three text fields (name, base URL, key) show, and what the Save
+  // changes / Add connection buttons send when clicked. They start from the
+  // incoming active-connection props and are re-synced with them by the hook
+  // below (see that hook's note): useState alone is not enough here.
+  const [localName, setLocalName] = useState(connectionName);
   const [localUrl, setLocalUrl] = useState(baseUrl);
   const [localKey, setLocalKey] = useState(apiKey);
 
@@ -107,7 +134,8 @@ export default function SettingsModal({
   useEffect(() => {
     if (localUrl !== baseUrl) setLocalUrl(baseUrl);
     if (localKey !== apiKey) setLocalKey(apiKey);
-  }, [baseUrl, apiKey]);
+    if (localName !== connectionName) setLocalName(connectionName);
+  }, [baseUrl, apiKey, connectionName]);
 
   if (!open) return null;
 
@@ -142,39 +170,76 @@ export default function SettingsModal({
 
         <div className="modal-body">
           <div className="field">
-            <label htmlFor="baseUrl">Local LLM base URL</label>
+            <label>Connections — click a row to switch · edit the ringed one below</label>
+            <div className="connection-list" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {connections.map((c) => {
+                const active = c.id === activeConnectionId;
+                return (
+                  <button
+                    key={c.id}
+                    className={active ? "connection-row current" : "connection-row"}
+                    data-active={active}
+                    onClick={() => onSwitchConnection(c.id)}
+                    aria-label={`Use ${c.name}`}
+                    style={{ fontSize: 12, cursor: "pointer" }}
+                  >
+                    <span className="connection-name">{c.name}</span>
+                    <span className="connection-url">{c.baseUrl}</span>
+                    <span className="connection-key">{maskKey(c.apiKey)}</span>
+                  </button>
+                );
+              })}
+              {connections.length === 0 ? (
+                <p style={{ fontSize: 11, color: "var(--muted)", margin: 0 }}>
+                  No connections yet — give it a name, a URL and a key, then press Add.
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="connectionName">Connection name (required)</label>
+            <input
+              id="connectionName"
+              type="text"
+              placeholder="Name this server (cannot be empty)"
+              value={localName}
+              onChange={(e) => setLocalName(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="baseUrl">Base URL (this connection)</label>
             <input
               id="baseUrl"
               type="text"
               placeholder={DEFAULT_BASE_URL}
               value={localUrl}
               onChange={(e) => setLocalUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") onBaseUrlChange(localUrl);
-              }}
             />
           </div>
 
-          <button className="btn" onClick={() => onBaseUrlChange(localUrl)}>
-            Save URL
-          </button>
-
           <div className="field">
-            <label htmlFor="apiKey">API key (optional)</label>
+            <label htmlFor="apiKey">API key (this connection — optional)</label>
             <input
               id="apiKey"
               type="text"
               placeholder="No key — leave empty"
               value={localKey}
               onChange={(e) => setLocalKey(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") onApiKeyChange(localKey);
-              }}
             />
           </div>
 
-          <button className="btn" onClick={() => onApiKeyChange(localKey)}>
-            Save key
+          <button className="btn" onClick={() => onSaveConnection(localName, localUrl, localKey)}>
+            Save changes to this connection
+          </button>
+
+          <button className="btn secondary" onClick={() => onAddConnection(localName, localUrl, localKey)}>
+            + Add a new connection
+          </button>
+
+          <button className="btn danger-secondary" onClick={() => onDeleteConnection(activeConnectionId)}>
+            Forget this connection
           </button>
 
           <div className="field">
@@ -286,8 +351,8 @@ export default function SettingsModal({
 
           <p style={{ fontSize: 11, color: "var(--muted)", lineHeight: 1.5, margin: 0 }}>
             Works with any OpenAI-compatible server (Ollama, LM Studio, vLLM, llama.cpp).
-            Requests are proxied through this app to avoid CORS. An API key stays in
-            this browser and is sent only to the server you configured.
+            Requests are proxied through this app to avoid CORS. Each connection
+            keeps its own API key in this browser and sends it only to its own server.
           </p>
         </div>
       </div>

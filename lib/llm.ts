@@ -19,7 +19,18 @@ export interface Message {
 }
 
 // LocalStorage keys for user configuration.
+//
+// A "connection" (a.k.a. endpoint) is one base URL plus its own API key: the
+// user has several machines (Ollama / LM Studio / vLLM servers) they connect to
+// and wants a fast way to switch between them. Each remembers its OWN key, so
+// switching never loses or reuses another server's key. We store the whole list
+// under one key and remember which id is currently active; the two legacy
+// single-value keys below stay so an existing user's one URL+key seeds a first
+// connection the first time they load with no list yet (see loadConnections).
 export const STORAGE_KEYS = {
+  connections: "chatbox.connections", // JSON array of Connection
+  activeConnection: "chatbox.active_connection", // id of the active one
+  // Legacy single-server keys, read only to seed a first connection.
   baseUrl: "chatbox.base_url",
   model: "chatbox.model",
   fontScale: "chatbox.font_scale",
@@ -88,14 +99,73 @@ export function modelsUrl(baseUrl: string): string {
   return `${base}/v1/models`;
 }
 
-export function loadBaseUrl(): string {
-  if (typeof window === "undefined") return DEFAULT_BASE_URL;
-  return window.localStorage.getItem(STORAGE_KEYS.baseUrl) ?? DEFAULT_BASE_URL;
+// One named connection: a base URL and the API key that belongs to it.
+export interface Connection {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
 }
 
-export function saveBaseUrl(url: string): void {
+// Short human label for a connection seeded from a bare URL: its host, so
+// "http://10.0.0.5:11434" becomes "10.0.0.5" and localhost stays "localhost".
+export function nameForUrl(url: string): string {
+  try {
+    const host = new URL(url).hostname;
+    return host || url;
+  } catch {
+    return url;
+  }
+}
+
+// The saved connections, newest last. With no list yet, seed one from the
+// legacy single URL+key so an existing user keeps their setup; a brand-new
+// user gets an empty list (they add their first connection in Settings).
+export function loadConnections(): Connection[] {
+  if (typeof window === "undefined") return [];
+  const raw = window.localStorage.getItem(STORAGE_KEYS.connections);
+  if (raw) {
+    try {
+      const list = JSON.parse(raw);
+      if (Array.isArray(list)) {
+        return list
+          .filter((c) => c && typeof c.id === "string" && typeof c.baseUrl === "string")
+          .map((c) => ({
+            id: c.id,
+            name: typeof c.name === "string" ? c.name : nameForUrl(c.baseUrl),
+            baseUrl: c.baseUrl,
+            apiKey: typeof c.apiKey === "string" ? c.apiKey : "",
+          }));
+      }
+    } catch {
+      // Corrupt JSON falls through to the seed below.
+    }
+  }
+  const legacyUrl = window.localStorage.getItem(STORAGE_KEYS.baseUrl);
+  if (!legacyUrl) return [];
+  return [
+    {
+      id: crypto.randomUUID(),
+      name: nameForUrl(legacyUrl),
+      baseUrl: legacyUrl,
+      apiKey: window.localStorage.getItem(STORAGE_KEYS.apiKey) ?? "",
+    },
+  ];
+}
+
+export function saveConnections(connections: Connection[]): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEYS.baseUrl, url);
+  window.localStorage.setItem(STORAGE_KEYS.connections, JSON.stringify(connections));
+}
+
+export function loadActiveConnection(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(STORAGE_KEYS.activeConnection) ?? "";
+}
+
+export function saveActiveConnection(id: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STORAGE_KEYS.activeConnection, id);
 }
 
 export function loadModel(): string | null {
@@ -166,19 +236,8 @@ export function saveContextBudget(budget: number): void {
 // server the user configured, as a Bearer header added by the proxy routes.
 // An empty key means "none" AND is stored as an ABSENT key, so requests
 // without a key keep the plain wire shape with no empty header.
-export function loadApiKey(): string {
-  if (typeof window === "undefined") return "";
-  return window.localStorage.getItem(STORAGE_KEYS.apiKey) ?? "";
-}
-
-export function saveApiKey(key: string): void {
-  if (typeof window === "undefined") return;
-  if (key === "") {
-    window.localStorage.removeItem(STORAGE_KEYS.apiKey);
-  } else {
-    window.localStorage.setItem(STORAGE_KEYS.apiKey, key);
-  }
-}
+// The active connection's key lives inside its Connection entry (see
+// saveConnections), so there is no separate key to store here.
 
 // A saved conversation.
 export interface Chat {

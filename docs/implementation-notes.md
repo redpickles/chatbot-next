@@ -375,3 +375,32 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   The padding/margin split (0.45em + 0.55em = KaTeX's own 1em) exists because `overflow-x: auto`
   makes `overflow-y` scrollable too, and tall fractions/`\\sum` limits stick out vertically.
   Inline math is left as KaTeX lays it out.
+
+## Saved connections (`lib/llm.ts`, `components/Chat.tsx`, `components/SettingsModal.tsx`)
+
+- One machine was one flat `chatbox.base_url` + one `chatbox.api_key`, so switching servers meant re-pasting both and the
+  last-saved key leaked onto whatever URL you saved next. Fixed by a `Connection = {id, name, baseUrl, apiKey}` list under
+  a single `chatbox.connections` key plus a `chatbox.active_connection` id. Each entry carries its OWN key, so switching
+  never reuses another server's — the whole point of the feature.
+- KEEPING `baseUrl`/`apiKey` in Chat state as a mirror of the ACTIVE connection is the load-bearing choice: the entire
+  downstream path (proxy request bodies, `runStream`, the `handleTest` connection probe, model load) still reads those two
+  names, so switching is just `setBaseUrl(target.baseUrl)` + `setApiKey(target.apiKey)` and nothing below `SettingsModal`
+  had to change. Do NOT collapse the list into "the model picks a URL from it" everywhere — that churns the send path.
+- Persistence mirrors the old single-value pattern exactly: a `saveConnections(connections)` effect keyed on `[connections]`
+  and a `saveActiveConnection(activeConnectionId)` effect keyed on `[activeConnectionId]`. Handlers mutate the STATE
+  (map/replace the active entry, append a new one, or filter on delete) and the effects write it — the handlers must return a
+  NEW array (`map`/spread) or the `[connections]` dep never re-fires and the edit is lost on reload.
+- `nameForUrl` (exported from `lib/llm.ts`) derives a seeded label ("10.0.0.35", "localhost"). `loadConnections` seeds ONE
+  connection from the legacy `chatbox.base_url`/`api_key` when no list key exists yet (a first load writes the list, so the
+  seed runs once); a brand-new install gets `[]` and creates its first connection in Settings (both the Save and Add handlers
+  make one when there is no active entry yet, so a fresh user's first Save or Add still works).
+- The modal shows three fields for the connection you are working on — **Connection name** (required), **Base URL**, **API
+  key** — above two buttons, so the reading order matches doing things. **Save changes to this connection** calls
+  `handleSaveConnection(name,url,key)`: it writes all three into the ACTIVE entry of the list at once (a blank URL keeps the
+  existing one, a blank key means "none"), or creates an entry when none exists — this is how you edit a saved server.
+  **+ Add a new connection** calls `handleAddConnection(name,url,key)`: it appends a brand-new Connection and makes it active.
+  Both refuse a blank/whitespace name (`trim()` empty → no-op), so a connection is never nameless, and Add never touches the
+  previously active entry's saved URL+key. The old per-field **Save URL/Save key** and the fields' Enter-to-save were removed:
+  editing is whole-connection only, so a stray keystroke in one field cannot overwrite that server until you click Save.
+- The active connection's real key is editable in the field; the LIST rows only ever show a key through `maskKey` in
+  `SettingsModal`, so several servers' keys can sit on screen at once without pasting any of them back out.

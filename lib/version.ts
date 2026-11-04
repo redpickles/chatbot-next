@@ -12,4 +12,6 @@
 // side window open until the user's next send, both with speech-bubble icons.
 // 0.1.2.6 renders the LaTeX LLMs write ($…$, $$…$$) as real math with KaTeX
 // instead of mangling it as italic markdown text.
-export const appVersion = "0.1.2.6";
+// 0.1.3.0 ships saved connections: several named base URLs, each remembering its
+// own API key, so switching between machines is one click and never re-pasting.
+export const appVersion = "0.1.3.0";
