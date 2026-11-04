@@ -57,8 +57,9 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   plus its own themed `::-webkit-scrollbar`.
 - The ✕ is the ONLY way to close Settings: `.modal-overlay` has no click handler at all, so outside
   clicks are swallowed and the page under Settings (top bar, sidebar, chats, even the ⚙) stays
-  unreachable while the modal is open. There is no keyboard path that closes it (the only Escape
-  handler is the deep-dive chooser's, in Chat.tsx).
+  unreachable while the modal is open. There is no keyboard path that closes it (the Escape
+  handlers in Chat.tsx — the deep-dive chooser's cancel and the while-streaming stop listener —
+  never close the modal; Esc while Settings is open mid-reply stops the reply instead).
 
 ## Deep dives (`components/Chat.tsx`, `ContextMenu.tsx`, `WindowPicker.tsx`)
 
@@ -122,11 +123,15 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
 ## Composer geometry (`app/globals.css`, `components/Chat.tsx`)
 
 - Controls are built ONCE in Chat.tsx (plain element objects reused in three places are safe for raw JSX,
-  and it keeps the three copies identical by construction): `sendButtonLabel`, `thinkButton`, `webButton`.
-  `.composer-inner` is `position: relative`; `.composer-actions` (absolute right/bottom 14px, flex row,
-  `align-items: center`, gap 10) holds the lightbulb then the send pill, which is why `.send-btn` LOST its
-  own `position: absolute; right/bottom`; being out of the flex flow also gives the textarea the full inner
-  width and DOM order paints the pill on top. Measured: bulb 30×30 immediately left of the 82×35 pill,
+  and it keeps the three copies identical by construction): `sendButtonLabel`, `thinkButton`, `webButton`,
+  `stopButtonLabel`/`stopButton`. `.composer-inner` is `position: relative`; `.composer-actions` (absolute
+  right/bottom 14px, flex row, `align-items: center`, gap 10) holds the lightbulb, then the ⏹ stop square,
+  then the send pill, which is why `.send-btn` LOST its own `position: absolute; right/bottom`; being out
+  of the flex flow also gives the textarea the full inner width and DOM order paints the pill on top.
+  The stop square holds a PERMANENT slot (`disabled={!isStreaming}`, the mirror of the send pill's
+  `disabled={isStreaming …}`): the bulb moves 40px left (30px square + 10px gap) in ALL THREE composers in
+  step, the pill stays anchored right/bottom, so a conditional control could never jump the row mid-reply.
+  Expected geometry (re-baselined when stop shipped; hand-verify): bulb 30×30, stop 30×30, pill 82×35,
   equal vertical centres (offset 0.00) in all three composers.
 - `.attach-btn` is absolute at left/bottom 14px; `.web-btn` at `left: 54px` — the + box owns 14..44 and a
   10px gap puts the globe at 54..84. All three squares are 30px with a 10px radius.
@@ -269,7 +274,8 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   ONE POST. Before this, every streamed token replaced that chat's object in `chats`, re-ran the effect, re-POSTed the WHOLE
   list, re-gzipped the chat (its JSON really does differ per token), and printed a `POST /api/chats 200 in 11ms` line once
   PER TOKEN — the reported symptom. `runStream`'s `finally` always flips `isStreaming` back to false, including on the error
-  path, so the end-of-reply post cannot be skipped and already carries every token streamed so far. Recorded trade-off:
+  and Stop paths (see "Stopping a reply": the Stop branch commits the partial reply BEFORE the flip, so the one POST also
+  carries it), so the end-of-reply post cannot be skipped and already carries every token streamed so far. Recorded trade-off:
   reloading or closing the tab MID-reply drops that half-written reply (the abandoned stream would not have delivered it either).
   Verified only by reading the served chunk (`if (!loaded || isStreaming) return;` with deps `[chats, loaded, isStreaming]`) —
   never observed on a real streamed reply.
@@ -321,6 +327,46 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   ONLY while `content === ""` — otherwise it hid streamed text.
 - The user's `launch.bat` window IS the server console: the old `start "title" cmd /c npm run dev` minimized the window, so re-runs
   died EADDRINUSE unseen → "page has no CSS". It was renamed `chatbot_next.bat`.
+
+## Stopping a reply (`components/Chat.tsx`, `lib/llm.ts`, `components/Message.tsx`)
+
+- The user regret "the model took a wrong path — stop and rephrase". `runStream` builds one `AbortController`
+  per reply, passes its `signal` to the browser `fetch` (so a Stop even before the first byte cancels the
+  request itself), and parks it in `abortRef` (component-level `useRef`; `finally` clears it when it is still
+  that signal). The ⏹ square in all three composers and the Esc document-listener are one action each:
+  `abortRef.current?.abort()`. One controller suffices because exactly one stream runs at a time (every send
+  path guards on `isStreaming`).
+- **A Stop is not an error.** Aborting mid-body rejects the pending `reader.read()` with a browser-dependent
+  error, and aborting before headers rejects the fetch itself — the message text is NEVER inspected, the test
+  is `signal.aborted`. The catch's Stop branch commits the half-reply through the SAME `flush()` the loop
+  uses, then stamps `stopped: true` on the bubble (rendered as a quiet "⏹ stopped" chip in `Message.tsx`,
+  never the red `⚠` channel). Nothing streamed yet (Stop during "Thinking…" or before the first token): the
+  empty placeholder is DROPPED — a bubble only wearing the chip would hide the ask it answers, and the chat
+  simply ends on the user's turn.
+- **Stream locals hoisted above the `try`** (`visible`, seen/pushed latches, `flush()`): the catch needs them,
+  and the Stop commit must land BEFORE `finally` flips `isStreaming` — same batch discipline as the loop-end
+  flush — so the chats-save effect still posts exactly ONCE per reply, partial text and stamp included. The
+  one-POST contract now names three exits: finished, failed, stopped. Never flush after the flip (that would
+  POST a truncated reply first).
+- **Esc must be a document-level listener** (effect keyed on `isStreaming`, listener exists exactly while
+  a reply streams): the composer textarea is `disabled` mid-reply so its own `keydown` never fires — the
+  picker's listener is the precedent, and the two listeners never coexist (the picker only opens while NOT
+  streaming; a pick starts streaming with the picker already closed). Nothing is `preventDefault`ed (Escape
+  has no typing default to swallow). Accepted edges, documented: Esc while Settings is open mid-reply stops
+  the reply and leaves the modal open; Esc with a right-click menu open stops but does not close the menu.
+- **Don't stamp on natural completion:** abort landing exactly at the stream's end changes nothing visible —
+  the loop exits normally, so the Stop branch (and the chip) only ever runs from the catch.
+- Cosmetic, accepted: an abort mid-multibyte drops the held-back partial character (TextDecoder stream mode
+  holds incomplete sequences back and nothing flushes the decoder at the cut).
+- The stopped half **rides later requests as ordinary history**: `stopped` is UI metadata on `Message`
+  (`lib/llm.ts`, optional — old chat files load untouched, like `images`/`searched`), `trimForWire` sees a
+  normal assistant turn ("keep the useful half"), and `lib/storage.ts` passes the field through as-is.
+- **Server-side caveat (documented, not promised):** the abort cuts the browser's read. `app/api/chat`
+  eagerly drains the upstream SSE inside the `async start(controller)` loop — no cancel propagates
+  upstream — so whether the local server halts generation depends on its own broken-pipe handling
+  (llama-server-family does; Ollama has historically kept computing), and llama-family servers answer
+  one sequence at a time, so a fast re-ask can still queue behind a generation finishing server-side.
+  Do NOT build a server-cancel path on that assumption without probing the user's actual servers.
 
 ## Math rendering (`components/Markdown.tsx`, `app/layout.tsx`, `public/katex/`)
 

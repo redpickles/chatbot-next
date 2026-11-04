@@ -48,6 +48,12 @@ export default function Message({ message, waiting, thinking }: Props) {
         {message.searched && isAssistant ? (
           <div className="searched">🌐 Searched the web</div>
         ) : null}
+        {/* The stopped chip: the user pressed ⏹/Esc mid-reply, so the text
+            above is all the model wrote before being cut off — a quiet
+            footnote, deliberately NOT the red error channel. */}
+        {message.stopped && isAssistant ? (
+          <div className="stopped">⏹ stopped</div>
+        ) : null}
         {message.images?.map((src, i) => (
           <img key={i} className="attached-image" src={src} alt={`Attached image ${i + 1}`} />
         ))}

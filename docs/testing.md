@@ -15,6 +15,12 @@ code comments; it does not restate them.
 
 - A plain SSE mock that replies `Mock reply (N msgs): …` proves streaming, the message
   count the client actually sends, and the waiting/"Thinking…" indicator.
+- **Stop/abort checks** need a mock that streams SLOWLY (e.g. ~10 deltas 300ms apart;
+  put a NUL byte before the first token to hold "Thinking…"): pressing ⏹/Esc mid-stream
+  must leave the half reply with a "⏹ stopped" chip and exactly ONE `POST /api/chats`
+  log line, composer refocused, no ⚠ bubble; Esc/⏹ before any visible token DROPS the
+  empty placeholder (chat ends on the user turn). Stop is client-side only — the mock
+  finishes its SSE regardless; that is expected (see impl notes "Stopping a reply").
 - For **wire-shape** checks write an echo mock that answers with the request it received
   (byte count, parsed top-level keys, the whole `messages` array) as SSE — that is how the
   thinking knobs, the search fields and the OpenAI `image_url` content parts were confirmed.

@@ -16,6 +16,11 @@ export interface Message {
   // wears a small "searched the web" chip. Optional, so old chats load
   // untouched and the chip only rides searched turns.
   searched?: boolean;
+  // Set on an assistant reply the user stopped mid-generation (the composer's
+  // ⏹ control or Esc): the streamed text so far becomes this whole message and
+  // the bubble wears a quiet "⏹ stopped" chip instead of an error. Optional,
+  // so old chats load untouched and only stopped turns wear the chip.
+  stopped?: boolean;
 }
 
 // LocalStorage keys for user configuration.

@@ -14,4 +14,7 @@
 // instead of mangling it as italic markdown text.
 // 0.1.3.0 ships saved connections: several named base URLs, each remembering its
 // own API key, so switching between machines is one click and never re-pasting.
-export const appVersion = "0.1.3.0";
+// 0.1.4.0 ships stopping a reply mid-generation: the ⏹ control (or Esc) ends a
+// streaming reply where the model has reached, keeping the streamed text with a
+// quiet chip instead of an error.
+export const appVersion = "0.1.4.0";

@@ -106,6 +106,25 @@ const webButtonLabel = (
   </>
 );
 
+// Stop-square label for the ⏹ control: drawn like the plane/bulb/globe rather
+// than typed — a text "⏹" rides the font's baseline and sits a few px low in
+// the square (the same trap the "+" showed). A solid 7-unit square centred on
+// the 16-unit grid (x/y 4.5..11.5), drawn FILLED so it reads as a stop mark
+// even at 15px; currentColor makes the ink follow the control.
+const stopButtonLabel = (
+  <>
+    <svg
+      className="stop-ico"
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      aria-hidden="true"
+    >
+      <rect className="stop-square" x="4.5" y="4.5" width="7" height="7" />
+    </svg>
+  </>
+);
+
 // Staged attachments: the composer's bottom-left "+" is a transparent input
 // type=file overlay — clicking opens the browser's native browse dialog
 // (a web page cannot list local files otherwise), and dragging OS files
@@ -482,6 +501,11 @@ export default function Chat() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The AbortController of the reply currently in flight (null otherwise):
+  // runStream assigns it the moment a reply starts, and the ⏹ control in
+  // every composer plus the Esc listener call abort() through this ref — the
+  // only handle on the controller that lives inside runStream's closure.
+  const abortRef = useRef<AbortController | null>(null);
 
   // Hand the chat list to the server, which stores it as files under
   // data/storage/ (one file per top-level chat, plus its deep dives).
@@ -837,10 +861,79 @@ export default function Chat() {
       ),
     );
 
+    // The AbortController of THIS reply's stream: the ⏹ control in every
+    // composer and the Esc listener call abort() through abortRef. The signal
+    // rides fetch so a Stop even before the first byte — e.g. while a
+    // reasoning model ponders — cancels the request itself, and `await fetch`
+    // then rejects with replyAbort.signal.aborted already true.
+    const replyAbort = new AbortController();
+    abortRef.current = replyAbort;
+
+    // The stream's accumulators and flush() sit ABOVE the try so the catch
+    // can reach them: a Stop aborts the read, the loop jumps to the catch,
+    // and the partial reply has to be committed from there — same batch
+    // discipline as the loop's final flush below (everything lands before
+    // `finally` flips isStreaming, so the chats-save effect still posts
+    // exactly once per reply, partial text included).
+    // A state commit per chunk used to re-render the bubble and make
+    // react-markdown re-parse the WHOLE accumulated reply every time —
+    // work growing quadratically with reply length. Commits are batched:
+    // deltas accumulate locally (the markers are single raw bytes, so
+    // TextDecoder's streaming mode never splits one: it only holds back
+    // incomplete multibyte sequences, and neither marker is ever model
+    // text — stripping each delta is as correct as re-scanning the whole
+    // buffer; the seen* latches below replay that scan's stickiness on
+    // every commit so the Thinking indicator and searched chip cannot
+    // drop mid-stream). `setThinking` is committed at the same cadence:
+    // its old guard fired on every chunk (hasMarker was sticky), and
+    // ANY Chat state change re-renders every plain Markdown component,
+    // so throttling only setChats would have changed nothing visible.
+    // Indicator transitions (first Thinking seen, first visible text,
+    // first searched marker) still commit right away, so nothing lags;
+    // only plain text growth waits for commitEveryMs.
+    let visible = "";
+    let seenThinking = false;
+    let seenSearch = false;
+    // What the last commit already carried, so a commit is skipped when
+    // nothing changed and the message object identity stays intact.
+    let pushed = "";
+    let pushedThinking = false;
+    let pushedSearch = false;
+
+    // One commit: replace the streaming bubble with all text received so
+    // far and merge the latched flags; the thinking flag is Chat-level
+    // state (it drives the waiting indicator on that bubble), not part
+    // of the message, so it rides the same flush.
+    const flush = () => {
+      pushed = visible;
+      pushedSearch = seenSearch;
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === chatId
+            ? {
+                ...c,
+                messages: c.messages.map((m, i) =>
+                  i === c.messages.length - 1
+                    ? { ...m, content: visible, ...(seenSearch ? { searched: true } : {}) }
+                    : m,
+                ),
+              }
+            : c,
+        ),
+      );
+      const wantedThinking = seenThinking && visible === "";
+      if (wantedThinking !== pushedThinking) {
+        setThinking(wantedThinking);
+        pushedThinking = wantedThinking;
+      }
+    };
+
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        // A Stop click aborts the fetch and the body read at once.
+        signal: replyAbort.signal,
         body: JSON.stringify({
           // The trimmed COPY of the thread goes on the wire (see trimForWire)
           // — `upcomingMessages` itself, which is also what state keeps,
@@ -870,59 +963,6 @@ export default function Chat() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
 
-      // A state commit per chunk used to re-render the bubble and make
-      // react-markdown re-parse the WHOLE accumulated reply every time —
-      // work growing quadratically with reply length. Commits are batched:
-      // deltas accumulate locally (the markers are single raw bytes, so
-      // TextDecoder's streaming mode never splits one: it only holds back
-      // incomplete multibyte sequences, and neither marker is ever model
-      // text — stripping each delta is as correct as re-scanning the whole
-      // buffer; the seen* latches below replay that scan's stickiness on
-      // every commit so the Thinking indicator and searched chip cannot
-      // drop mid-stream). `setThinking` is committed at the same cadence:
-      // its old guard fired on every chunk (hasMarker was sticky), and
-      // ANY Chat state change re-renders every plain Markdown component,
-      // so throttling only setChats would have changed nothing visible.
-      // Indicator transitions (first Thinking seen, first visible text,
-      // first searched marker) still commit right away, so nothing lags;
-      // only plain text growth waits for commitEveryMs.
-      let visible = "";
-      let seenThinking = false;
-      let seenSearch = false;
-      // What the last commit already carried, so a commit is skipped when
-      // nothing changed and the message object identity stays intact.
-      let pushed = "";
-      let pushedThinking = false;
-      let pushedSearch = false;
-
-      // One commit: replace the streaming bubble with all text received so
-      // far and merge the latched flags; the thinking flag is Chat-level
-      // state (it drives the waiting indicator on that bubble), not part
-      // of the message, so it rides the same flush.
-      const flush = () => {
-        pushed = visible;
-        pushedSearch = seenSearch;
-        setChats((prev) =>
-          prev.map((c) =>
-            c.id === chatId
-              ? {
-                  ...c,
-                  messages: c.messages.map((m, i) =>
-                    i === c.messages.length - 1
-                      ? { ...m, content: visible, ...(seenSearch ? { searched: true } : {}) }
-                      : m,
-                  ),
-                }
-              : c,
-          ),
-        );
-        const wantedThinking = seenThinking && visible === "";
-        if (wantedThinking !== pushedThinking) {
-          setThinking(wantedThinking);
-          pushedThinking = wantedThinking;
-        }
-      };
-
       let lastCommit = performance.now();
 
       while (true) {
@@ -951,19 +991,62 @@ export default function Chat() {
       // the flip would first POST a truncated reply and break that contract.
       flush();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      // Replace the empty assistant bubble with an error message.
-      setChats((prev) =>
-        prev.map((c) => {
-          if (c.id !== chatId) return c;
-          const withoutPlaceholder = c.messages.slice(0, -1);
-          return {
-            ...c,
-            messages: [...withoutPlaceholder, { role: "system", content: `⚠ ${message}` }],
-          };
-        }),
-      );
+      // Stop lands here: aborting mid-body rejects the pending read with a
+      // browser-dependent error, and aborting before the headers arrive
+      // rejects the fetch itself — so the message text is never inspected,
+      // `replyAbort.signal.aborted` alone tells a user's Stop from a real
+      // failure.
+      if (replyAbort.signal.aborted) {
+        // Commit what streamed so far, then stamp the bubble: the partial
+        // text keeps its place in the chat (it rides later requests as
+        // ordinary history — "keep the useful half") with a "⏹ stopped"
+        // chip instead of an error. Nothing streamed yet (Stop during
+        // "Thinking…" or before the first byte) drops the empty
+        // placeholder instead, leaving the chat on the user's own turn
+        // rather than a bubble that only says "stopped". No ⚠ error
+        // bubble either way — the user chose to stop. Both commits sit
+        // here, before `finally` flips isStreaming, so the chats-save
+        // effect still posts exactly once per reply (one-POST contract).
+        if (visible !== "") {
+          flush();
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id === chatId
+                ? {
+                    ...c,
+                    messages: c.messages.map((m, i) =>
+                      i === c.messages.length - 1 ? { ...m, stopped: true } : m,
+                    ),
+                  }
+                : c,
+            ),
+          );
+        } else {
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id !== chatId ? c : { ...c, messages: c.messages.slice(0, -1) },
+            ),
+          );
+        }
+      } else {
+        const message = err instanceof Error ? err.message : String(err);
+        // Replace the empty assistant bubble with an error message.
+        setChats((prev) =>
+          prev.map((c) => {
+            if (c.id !== chatId) return c;
+            const withoutPlaceholder = c.messages.slice(0, -1);
+            return {
+              ...c,
+              messages: [...withoutPlaceholder, { role: "system", content: `⚠ ${message}` }],
+            };
+          }),
+        );
+      }
     } finally {
+      // The stream is over either way — a later Stop click must find no
+      // controller to abort (the button is disabled while not streaming
+      // anyway, but keep the ref honest).
+      if (abortRef.current === replyAbort) abortRef.current = null;
       setThinking(false);
       setIsStreaming(false);
       setStreamingChatId(null);
@@ -1401,6 +1484,26 @@ export default function Chat() {
     if (!picker) inputRef.current?.focus();
   }, [picker]);
 
+  // Esc also stops a streaming reply. It must be a document-level listener
+  // (the same shape as the picker's): while a reply streams the composer
+  // textarea is `disabled`, so its own keydown handler never hears anything.
+  // The two listeners never coexist — the picker only opens while nothing
+  // streams, and picking starts streaming with the picker already closed.
+  // Kept on isStreaming, so the listener exists exactly while a reply is in
+  // flight; abort() is what runStream's catch turns into the partial commit
+  // plus the "stopped" chip. Nothing is preventDefault-ed: Escape has no
+  // typing default to swallow, and Settings still closes only by its ✕, so
+  // Esc while Settings is open up stops the reply — accepted, documented.
+  useEffect(() => {
+    if (!isStreaming) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      abortRef.current?.abort();
+    };
+    document.addEventListener("keydown", onEsc);
+    return () => document.removeEventListener("keydown", onEsc);
+  }, [isStreaming]);
+
   // Scroll each side window to its newest message, like main does with
   // messagesEndRef — each .messages' last child is a scroll marker div. One
   // effect per window, keyed on THAT window's messages: watching `chats`
@@ -1463,6 +1566,30 @@ export default function Chat() {
       aria-label="Toggle web search"
     >
       {webButtonLabel}
+    </button>
+  );
+
+  // The ⏹ stop square, built ONCE like the bulb and the globe and rendered in
+  // all three composers' action rows: exactly one stream can run at a time
+  // (every send path guards on isStreaming), so any copy clicks the same
+  // AbortController runStream parked in abortRef. It occupies its slot in the
+  // row ALWAYS but is enabled only while a reply streams — the exact mirror of
+  // the send pill, which is enabled only while none does — so the measured
+  // geometry (bulb, stop, pill) never jumps. Esc is the keyboard twin; see the
+  // document listener below, needed because the composer textarea is `disabled`
+  // mid-reply and its own onKeyDown never fires. Clicking Stop commits what
+  // streamed and runStream's finally re-focuses the composer, so typing the
+  // next ask starts right away.
+  const stopButton = (
+    <button
+      className="stop-btn"
+      onClick={() => abortRef.current?.abort()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      disabled={!isStreaming}
+      title="Stop this reply — the text written so far is kept"
+      aria-label="Stop the streaming reply"
+    >
+      {stopButtonLabel}
     </button>
   );
 
@@ -1535,6 +1662,7 @@ export default function Chat() {
               />
               <div className="composer-actions">
                 {thinkButton}
+                {stopButton}
                 <button
                   className="send-btn"
                   onClick={() => sendToSide(slot, chatId)}
@@ -1672,6 +1800,7 @@ export default function Chat() {
                 />
                 <div className="composer-actions">
                   {thinkButton}
+                  {stopButton}
                   <button
                     className="send-btn"
                     onClick={sendMessage}

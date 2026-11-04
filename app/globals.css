@@ -352,6 +352,16 @@ textarea {
   opacity: 0.7;
 }
 
+/* The stopped chip: a reply the user cut short with the composer's ⏹ or Esc.
+   Same footnote line and quietness as the searched chip (see Message.tsx): it
+   says the text above is all the model wrote, NOT that anything failed — the
+   error channel (red .msg.error) is never used for a stop. */
+.stopped {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .msg.user .bubble {
   background: var(--user-bubble);
   border-color: transparent;
@@ -624,6 +634,43 @@ textarea {
 }
 
 .send-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The stop square between the lightbulb and the send pill. It ENDS the reply
+   in flight where the model has reached: what streamed stays as the assistant
+   message with a quiet "⏹ stopped" chip (see the stopped field in lib/llm.ts
+   and the commit in Chat.tsx), never an error bubble. Esc is the keyboard
+   twin. It always occupies its slot in the action row but only WORKS while a
+   reply streams — the exact mirror of the send pill, which works only while
+   none does — so the bulb/stop/pill geometry never jumps in any composer. */
+.stop-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 6%, var(--panel-2));
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+/* The square is drawn FILLED (a solid stop mark, unlike the outlined plane/
+   bulb/globe strokes): fill follows the control's ink via currentColor. */
+.stop-btn svg {
+  display: block;
+  fill: currentColor;
+  stroke: none;
+}
+
+.stop-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 12%, var(--panel-2));
+}
+
+.stop-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
