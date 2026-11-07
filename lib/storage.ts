@@ -89,6 +89,35 @@ export async function loadAll(): Promise<Chat[]> {
   return chats.sort((a, b) => b.createdAt - a.createdAt);
 }
 
+// The four fields every chat keeps in a file (dives add sideSlot). One place so
+// saveAll and saveGroups always build groups the same way.
+const toStored = (c: Chat): Stored => ({
+  id: c.id,
+  title: c.title,
+  createdAt: c.createdAt,
+  messages: c.messages,
+});
+
+// Write one top-level chat file (head + its dives), atomically. The `written`
+// memo skips gzip + disk when the content is unchanged, which is what lets a
+// save leave every untouched chat file alone.
+async function writeGroupFile(id: string, group: ChatFile, dir: string): Promise<void> {
+  const json = JSON.stringify(group);
+  if (written.get(id) === json) return;
+  const gz = zlib.gzipSync(Buffer.from(json, "utf8"));
+  const target = path.join(dir, fileName(id));
+  // Write beside itself then rename, so a crash cannot leave a chat file
+  // half-written (readGroup would throw away the whole conversation).
+  const tmp = path.join(dir, `${fileName(id)}.tmp`);
+  try {
+    await fsp.writeFile(tmp, gz);
+    await fsp.rename(tmp, target);
+    written.set(id, json);
+  } catch {
+    // A failed write leaves the previous file in place.
+  }
+}
+
 // Write the whole list the client sent, one compressed file per top-level chat.
 // A dive goes into its parent's file; a dive whose parent is gone is dropped
 // with the parent, and files for chats the client no longer has are deleted —
@@ -105,12 +134,7 @@ export async function saveAll(chats: Chat[]): Promise<void> {
   const kids = new Map<string, Stored[]>();
   for (const c of chats) {
     if (!ID.test(c.id)) continue;
-    const plain: Stored = {
-      id: c.id,
-      title: c.title,
-      createdAt: c.createdAt,
-      messages: c.messages,
-    };
+    const plain: Stored = toStored(c);
     if (c.parentChatId && ID.test(c.parentChatId)) {
       kids.set(c.parentChatId, [...(kids.get(c.parentChatId) ?? []), { ...plain, sideSlot: c.sideSlot ?? 0 }]);
     } else {
@@ -119,21 +143,7 @@ export async function saveAll(chats: Chat[]): Promise<void> {
   }
 
   for (const [id, head] of heads) {
-    const group: ChatFile = { v: 1, chat: head, dives: kids.get(id) ?? [] };
-    const json = JSON.stringify(group);
-    if (written.get(id) === json) continue;
-    const gz = zlib.gzipSync(Buffer.from(json, "utf8"));
-    const target = path.join(dir, fileName(id));
-    // Write beside itself then rename, so a crash cannot leave a chat file
-    // half-written (readGroup would throw away the whole conversation).
-    const tmp = path.join(dir, `${fileName(id)}.tmp`);
-    try {
-      await fsp.writeFile(tmp, gz);
-      await fsp.rename(tmp, target);
-      written.set(id, json);
-    } catch {
-      // A failed write leaves the previous file in place.
-    }
+    await writeGroupFile(id, { v: 1, chat: head, dives: kids.get(id) ?? [] }, dir);
   }
 
   for (const name of await fsp.readdir(dir)) {
@@ -151,6 +161,53 @@ export async function saveAll(chats: Chat[]): Promise<void> {
     }
   }
 }
+
+// Update ONLY the touched top-level chat groups and unlink the listed files, so a
+// save costs O(one chat) instead of the whole corpus — this is the path a normal
+// send takes. Each entry in `groups` is the COMPLETE flat set for one top-level
+// chat: its head plus every one of its current dives, exactly as the client holds
+// them. Sending the whole group is what makes a dive change safe: replacing or
+// dropping a dive simply means it is absent from the rewritten file, whereas
+// writing a partial group (the head without its dives) would wipe them. `removed`
+// holds top-level chat ids only; a dive is reclaimed through its parent's group,
+// never listed here.
+export async function saveGroups(groups: Chat[][], removed: string[]): Promise<void> {
+  const dir = root();
+  try {
+    await fsp.mkdir(dir, { recursive: true });
+  } catch {
+    return;
+  }
+
+  for (const members of groups) {
+    // The head is the member with no (or a bad) parent; anything else must point
+    // back at it to belong in the file. A group with no valid head is skipped so
+    // a chat deleted mid-save can never write a stray file.
+    const head = members.find((c) => !c.parentChatId || !ID.test(c.parentChatId));
+    if (!head || !ID.test(head.id)) continue;
+    const dives: Stored[] = [];
+    for (const c of members) {
+      if (c.id === head.id || c.parentChatId !== head.id) continue;
+      dives.push({ ...toStored(c), sideSlot: c.sideSlot ?? 0 });
+    }
+    await writeGroupFile(head.id, { v: 1, chat: toStored(head), dives }, dir);
+  }
+
+  for (const id of removed) {
+    if (!ID.test(id)) continue;
+    const file = path.join(dir, fileName(id));
+    // Same safety rule as the cleanup above: only drop a file we could actually
+    // read, so a load hiccup (or a bad id) can never destroy a saved chat.
+    if (!await readGroup(file)) continue;
+    try {
+      await fsp.unlink(file);
+      written.delete(id);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
 
 
 

@@ -507,6 +507,20 @@ export default function Chat() {
   // only handle on the controller that lives inside runStream's closure.
   const abortRef = useRef<AbortController | null>(null);
 
+  // Which top-level chat groups have unsaved changes (dirtyRef) and which
+  // top-level chats were deleted since the last save (removedRef). Every
+  // mutation site below marks the PARENT group id (a dive's changes live in its
+  // parent's file), and the persist effect sends only those, so a turn costs
+  // O(one chat) instead of re-uploading every picture in history. The load
+  // effect marks nothing, so simply opening the app saves nothing at all.
+  const dirtyRef = useRef<Set<string>>(new Set());
+  const removedRef = useRef<Set<string>>(new Set());
+  // Always-current copy of `chats` for the unload handler below (its effect is
+  // keyed only on `loaded`, so it must not read the `chats` from its own closure).
+  const chatsRef = useRef<Chat[]>(chats);
+
+
+
   // Hand the chat list to the server, which stores it as files under
   // data/storage/ (one file per top-level chat, plus its deep dives).
   const pushChats = (list: Chat[]) =>
@@ -515,6 +529,19 @@ export default function Chat() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chats: list }),
     });
+
+  // Send only the touched groups (each parent + all its dives) plus the top-level
+  // chats to delete. Resolves true when the server accepted the write; false on
+  // any network/HTTP failure, which is what lets the effect retry the ids.
+  const postGroups = (groups: Chat[][], removed: string[]): Promise<boolean> =>
+    fetch("/api/chats/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groups, removed }),
+    })
+      .then((res) => res.ok)
+      .catch(() => false);
+
 
   // Union of two chat lists by id, keeping whichever copy has more messages:
   // used when chats saved in localStorage meet chats already on disk.
@@ -573,20 +600,78 @@ export default function Chat() {
       });
   }, []);
 
-  // Persist chats whenever they change — but NEVER while a reply is streaming:
-  // each streamed token replaces that chat's object in the list, so an effect
-  // keyed on `chats` alone re-runs once per token, which means a POST (the
-  // server rewrites the chat's .json.gz every time it sees different JSON, and
-  // the next dev window prints a "POST /api/chats" line) for every word the
-  // model emits. runStream's finally always flips isStreaming back to false,
-  // including on the error path, so the list is posted exactly ONCE when the
-  // reply finishes — that post already carries every token streamed so far.
-  // Trade-off: closing the tab mid-reply drops that half-written reply, which
-  // the abandoned stream would not have delivered either.
+  // Persist ONLY what changed. This effect used to POST the whole chat list on
+  // every identity change of `chats`, which meant re-serializing and re-uploading
+  // every base64 picture in history on every send — and re-uploading the entire
+  // corpus once on every page load (because the load effect flips `loaded`). Now
+  // the mutation sites record the touched parent-group ids and deleted chat ids
+  // into the refs above, and this effect sends just those, so a turn costs
+  // O(one chat) no matter how large the history grows. The load effect marks
+  // nothing, so opening the app now saves nothing.
+  //
+  // It still bails on `!loaded || isStreaming` and keeps `isStreaming` in its
+  // deps: while a reply streams the flag is true, so no POST fires even though
+  // the streaming chat is marked dirty many times; when runStream's `finally`
+  // flips it back (finished, failed, or stopped — all commit their final text
+  // before the flip), the accumulated dirty groups are sent exactly ONCE per
+  // reply, carrying every streamed token. The normal path still never saves while
+  // streaming; but a close or reload mid-reply is caught by the keepalive
+  // backstop below, which best-effort saves what streamed so far (a group whose
+  // request is too big for the browser's keepalive budget is dropped, losing the
+  // half reply as before).
+  //
+  // The refs are cleared optimistically before the fetch so a save in flight
+  // cannot double-send its own groups; on failure the ids go back so the next
+  // change retries them. A dirty group is only sent while it still contains its
+  // top-level chat, so a chat deleted between marking and saving is dropped.
   useEffect(() => {
     if (!loaded || isStreaming) return;
-    void pushChats(chats).catch(() => undefined);
+    const dirtyIds = [...dirtyRef.current];
+    const removedIds = [...removedRef.current];
+    const groups = dirtyIds
+      .map((pid) => chats.filter((c) => c.id === pid || c.parentChatId === pid))
+      .filter((group) => group.some((c) => !c.parentChatId));
+    if (!groups.length && !removedIds.length) return;
+    for (const id of dirtyIds) dirtyRef.current.delete(id);
+    for (const id of removedIds) removedRef.current.delete(id);
+    void postGroups(groups, removedIds).then((ok) => {
+      if (ok) return;
+      for (const id of dirtyIds) dirtyRef.current.add(id);
+      for (const id of removedIds) removedRef.current.add(id);
+    });
   }, [chats, loaded, isStreaming]);
+
+  // Keep the latest chat list reachable from the unload handler below.
+  useEffect(() => {
+    chatsRef.current = chats;
+  });
+
+  // Session-boundary backstop. Dirty-tracking no longer self-heals the way the
+  // old "always save everything" path did, so this flushes any changes still
+  // waiting when the tab is hidden or closed (e.g. those marked while a reply was
+  // streaming) — turning a quick close from "dropped" into "saved". Best-effort:
+  // keepalive lets the request outlive unload, and it is only a net, not the
+  // per-turn save path.
+  useEffect(() => {
+    const flushPending = () => {
+      if (!loaded) return;
+      const dirtyIds = [...dirtyRef.current];
+      const removedIds = [...removedRef.current];
+      const groups = dirtyIds
+        .map((pid) => chatsRef.current.filter((c) => c.id === pid || c.parentChatId === pid))
+        .filter((group) => group.some((c) => !c.parentChatId));
+      if (!groups.length && !removedIds.length) return;
+      void fetch("/api/chats/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ groups, removed: removedIds }),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+    window.addEventListener("pagehide", flushPending);
+    return () => window.removeEventListener("pagehide", flushPending);
+  }, [loaded]);
+
   useEffect(() => {
     saveConnections(connections);
   }, [connections]);
@@ -816,6 +901,10 @@ export default function Chat() {
     setChats((prev) =>
       prev.filter((c) => c.id !== id && c.parentChatId !== id),
     );
+    // A top-level chat lives in its own file (dives included), so deleting it is
+    // a file removal, not a rewrite — record it in removedRef and let the save
+    // route unlink exactly that file. Its dives vanish with it, never listed.
+    removedRef.current.add(id);
     setActiveChatId((prev) => (prev === id ? null : prev));
     // The dives of the chat you were reading are gone, so the drafts staged
     // in their side windows are orphaned: clear them too. Only for the
@@ -833,6 +922,7 @@ export default function Chat() {
     setChats((prev) =>
       prev.map((c) => (c.id === activeChatId ? { ...c, messages: [] } : c)),
     );
+    dirtyRef.current.add(activeChatId);
   }, [activeChatId]);
 
   // Stream one assistant reply for `chatId`. `upcomingMessages` ends with the
@@ -1089,6 +1179,12 @@ export default function Chat() {
           : c,
       ),
     );
+    // Mark this top-level chat's group dirty now (before runStream flips
+    // isStreaming). The mark rides into the same batch as the streamed commits,
+    // so nothing is posted mid-reply; when the reply ends the effect sends it
+    // once. We deliberately did NOT mark the bare new chat above, so creating a
+    // chat uploads nothing until its first real message exists.
+    dirtyRef.current.add(chatId);
 
     setInput("");
     setAttachments([]);
@@ -1382,6 +1478,12 @@ export default function Chat() {
             !(c.parentChatId === parentId && c.sideSlot === slotIndex),
         ),
       ]);
+      // Dives live inside the PARENT's file, so the parent group is what needs
+      // rewriting — the new dive rides along, and the dive this slot previously
+      // held is simply gone from `chats` and so from the rewritten file (no
+      // separate removal). Marked once here; runStream's streamed marks (if this
+      // mode streams) land in the same batch and are still one POST at the end.
+      dirtyRef.current.add(parentId);
       // A replaced slot starts with a clean draft.
       setSideDrafts((prev) => prev.map((d, i) => (i === slotIndex ? "" : d)));
       // "Compare to" and "Discuss this" are the dives that do NOT stream on
@@ -1418,6 +1520,9 @@ export default function Chat() {
     setChats((prev) =>
       prev.map((c) => (c.id === chatId ? { ...c, messages: upcomingMessages } : c)),
     );
+    // A side-window chat is a dive: its reply is stored inside the PARENT's
+    // file, so mark the parent group dirty (fall back to chatId if no parent id).
+    dirtyRef.current.add(chat.parentChatId ?? chatId);
     setSideDrafts((prev) => prev.map((d, i) => (i === slot ? "" : d)));
     setSideAttachments((prev) => prev.map((a, i) => (i === slot ? [] : a)));
     // A dive started by "Compare to" was only SEEDED (deepDiveToSlot streams

@@ -262,23 +262,35 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
 
 - One file per TOP-LEVEL chat; the parent's nesting fields are absent because living in the file already says them, and a dive keeps only its `sideSlot` (0/1). `loadAll` flattens back to `Chat[]` (newest first) so client code needs no new shape.
 - localStorage keys keep the legacy `chatbox.` prefix — renaming them wipes a user's settings. `chatbox.chats` survives ONLY as the migration source (`loadLegacyChats`/`clearLegacyChats`).
-- `saveAll` rewrites only the files whose JSON differs from the `written` memo — streaming re-sends the whole list, so most
-  files must be skipped — and deletes a stale file only after `readGroup` can read it, so a misread can never destroy chats.
-  Chat ids are matched against `ID` before becoming a path (no traversal); files are written tmp→rename.
-- Chat.tsx gates the persist effect on `loaded`: the first load must not POST the empty initial list, which would delete every
-  file. The same effect bails while `isStreaming` — see "Persist" below.
+- `saveGroups` is the normal save path (`POST /api/chats/save`): the client sends ONLY the touched top-level chat GROUPS (each the
+  head plus ALL its current dives) and the top-level ids to delete, so a save costs O(one chat) instead of shipping the whole corpus
+  every send. `saveAll` (whole list, `POST /api/chats`) is kept ONLY for the one-time localStorage migration. Both share
+  `writeGroupFile` (tmp→rename) + the `written` memo, and both delete a file only after `readGroup` can read it (a misread can never
+  destroy chats); ids are matched against `ID` before becoming a path (no traversal).
+- TRAP — send the WHOLE group, never a partial: a dive lives inside its PARENT's file, so rewriting the parent with just its head
+  would wipe every dive in that chat. `saveGroups` skips any group whose head is gone (chat deleted mid-save) and reclaims a
+  replaced/superseded dive simply because it is absent from the complete group the client sent — a dive is NEVER listed in `removed`.
+- Chat.tsx never POSTs on load now: the persist effect sends only what the dirty/removed refs say changed, and the load effect marks
+  nothing, so opening the app saves nothing. Same effect bails while `isStreaming` — see "Persist" below.
 
 ## Persist and streaming (`components/Chat.tsx`)
 
-- The chats-persist effect bails on `!loaded || isStreaming` and takes `isStreaming` in its deps, so a reply costs exactly
-  ONE POST. Before this, every streamed token replaced that chat's object in `chats`, re-ran the effect, re-POSTed the WHOLE
-  list, re-gzipped the chat (its JSON really does differ per token), and printed a `POST /api/chats 200 in 11ms` line once
-  PER TOKEN — the reported symptom. `runStream`'s `finally` always flips `isStreaming` back to false, including on the error
-  and Stop paths (see "Stopping a reply": the Stop branch commits the partial reply BEFORE the flip, so the one POST also
-  carries it), so the end-of-reply post cannot be skipped and already carries every token streamed so far. Recorded trade-off:
-  reloading or closing the tab MID-reply drops that half-written reply (the abandoned stream would not have delivered it either).
-  Verified only by reading the served chunk (`if (!loaded || isStreaming) return;` with deps `[chats, loaded, isStreaming]`) —
-  never observed on a real streamed reply.
+- The chats-persist effect bails on `!loaded || isStreaming` and takes `isStreaming` in its deps, so a reply costs exactly ONE
+  POST. It now POSTs ONLY the dirty parent-group ids (`dirtyRef`) and deleted top-level ids (`removedRef`) that the mutation sites
+  accumulate — each group reassembled from `chats` as head + all its dives. A site marks its group BEFORE `runStream` flips
+  `isStreaming`, so the streamed commits never trigger a POST; the flag's `finally` flip (finished/failed/STOPPED — all commit final
+  text first) is what sends the accumulated group, once. Refs are cleared optimistically before the fetch and put BACK on a failed
+  save so the next change retries them.
+  - TRAP: dirty-tracking removed the old always-save-everything SELF-HEALING, so every `setChats` that touches persisted data MUST
+    mark its parent group id (a DIVE marks its PARENT, since dives live in the parent's file). Enumerated sites (grep `setChats(`):
+    load (must NOT mark — that is why loading no longer POSTs), runStream's five commits (covered by the sending site, no mark),
+    sendMessage (the chat id), sendToSide (the dive's `parentChatId`), deepDiveToSlot (the PARENT — the replaced dive is reclaimed by
+    the rewrite, not by `removed`), handleClearChat, and handleDeleteChat (fills `removedRef`, not `dirtyRef`). Miss one → silent loss
+    on reload.
+  - NET: a `pagehide` listener flushes still-pending groups + removals with `fetch(keepalive:true)`, so a close/reload mid-reply now
+    best-effort SAVES what streamed (previously dropped outright) and a failed-save retry is not lost on close. Keepalive bodies are
+    capped by the browser, so a group with a big image can still be dropped — this is a net, not the per-turn path.
+  - Verified by `npx tsc` clean only; NOT yet observed on a real streamed reply or a real close-mid-reply.
 - `runStream` (shared with `sendMessage`/`sendToSide`) sets `streamingChatId` so the waiting/"Thinking…" indicator shows in the
   RIGHT window; its deps gained `thinkMode`, `webSearch`, `apiKey` and `contextBudget`, and `sendMessage`/`sendToSide` already depend on it so they
   follow. Thinking mode is state named `thinkMode`, NOT `thinking` — `thinking` is the existing per-stream "reasoning in flight"
