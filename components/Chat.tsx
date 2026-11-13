@@ -819,6 +819,25 @@ export default function Chat() {
     saveModel(next);
   }, []);
 
+  // Keep the selected model valid for the server currently connected. `model`
+  // is one GLOBAL choice (STORAGE_KEYS.model, see lib/llm.ts), so pointing the
+  // app at another machine — or that machine swapping which model it has loaded
+  // (PolyStrata can change between installed models while running) — leaves it
+  // holding an id this server does not serve: the Settings dropdown then shows
+  // nothing matched and the top-right chip says "Connected" to a model that isn't
+  // there, while sends go to that dead id. Once the active connection's list
+  // arrives, if the current choice is NOT in it, jump to the first model the
+  // server actually offers (the same one the dropdown would default to) and save
+  // it, so chip, dropdown and requests agree again. A valid choice is left
+  // untouched, and a server that returns NO list leaves the choice alone, so a
+  // hand-typed id (models.length === 0) survives and the fetch's own
+  // setModels([]) never clears the selection.
+  useEffect(() => {
+    if (models.length === 0) return;
+    if (model !== null && models.includes(model)) return;
+    handleModelChange(models[0]);
+  }, [models, model, handleModelChange]);
+
   // Fast switch: repoint the whole app at another saved connection in one click.
   // Its baseUrl and key become the active pair; every other connection keeps its
   // own key untouched, so nothing is copy/pasted between machines.
