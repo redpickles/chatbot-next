@@ -40,9 +40,27 @@ const thinkingMarker = "\u0000";
 // request carried the search fields; 0 turns the evidence off.
 const searchMarker = "\u0001";
 
+// What a stream turned out to hold, reported back to the caller (the stream
+// itself only ever yields deltas and markers). A reply can end without a
+// single visible character: the model emits an OpenAI-style tool call, the
+// server stops with finish_reason "tool_calls" and expects the caller to run
+// it, and there is nothing here to run — see the replay below. `reasoningText`
+// keeps a bounded copy of the thinking so such a turn can still show something
+// honest instead of an empty bubble.
+interface StreamOutcome {
+  textChars: number;
+  toolCall: boolean;
+  reasoningText: string;
+}
+
+// Enough to read as an answer, small enough that a model thinking out loud for
+// pages cannot grow a response without limit.
+const reasoningCap = 4000;
+
 async function* streamContent(
   body: ReadableStream<Uint8Array> | null,
   expectedTokens: number,
+  outcome?: StreamOutcome,
 ): AsyncGenerator<string> {
   if (!body) return;
   const reader = body.getReader();
@@ -76,7 +94,12 @@ async function* streamContent(
       try {
         const json = JSON.parse(data) as {
           choices?: {
-            delta?: { content?: string; reasoning?: string; reasoning_content?: string };
+            delta?: {
+              content?: string;
+              reasoning?: string;
+              reasoning_content?: string;
+              tool_calls?: unknown[];
+            };
           }[];
           usage?: { prompt_tokens?: number };
         };
@@ -87,9 +110,18 @@ async function* streamContent(
         if (expectedTokens > 0 && promptTokens && promptTokens > expectedTokens * 1.35 + 400) yield searchedEvidence();
         const delta = json.choices?.[0]?.delta;
         if (!delta) continue;
+        if (outcome && !outcome.toolCall && delta.tool_calls?.length)
+          outcome.toolCall = true;
         const reasoning = delta.reasoning || delta.reasoning_content;
-        if (reasoning) yield thinkingMarker;
-        if (delta.content) yield delta.content;
+        if (reasoning) {
+          if (outcome && outcome.reasoningText.length < reasoningCap)
+            outcome.reasoningText += reasoning;
+          yield thinkingMarker;
+        }
+        if (delta.content) {
+          if (outcome) outcome.textChars += delta.content.length;
+          yield delta.content;
+        }
       } catch {
         // Ignore non-JSON or partial lines.
       }
@@ -185,12 +217,25 @@ export async function POST(request: Request) {
     "call the search tool and answer from its results, naming the source and its date.\n" +
     "- For timeless background, answer from your own knowledge without searching.";
 
-  // One POST upstream, with or without the thinking knobs and with or without
-  // the web-search fields — the retries below replay exactly the same request
-  // with fewer knobs, so only the knobs (and the search note) differ.
+  // The counterpart to the search note, for the replay below: the search note
+  // pushes the model TOWARD calling a tool, so a turn that has to come back as
+  // prose instead needs the opposite instruction. Measured on the user's
+  // server: with this note (or the plain `tool_choice: "none"` knob) the model
+  // answers in 3-5 s where the same question had died on a tool call.
+  const noToolsNote =
+    "Answer in plain text only. You may NOT call a tool or function for this " +
+    "request: none is available here, and a tool call would reach the user as " +
+    "an empty reply. If the answer needs live data you do not have, say so and " +
+    "answer as well as you can from what you know.";
+
+  // One POST upstream, with or without the thinking knobs, with or without the
+  // web-search fields, and optionally as the NO-TOOL recovery ask — each
+  // variant differs only by those knobs (and the note that goes with them), so
+  // the retries below replay the same turn with fewer knobs.
   const askUpstream = (
     withThinking: boolean,
     withSearch: boolean,
+    noTools = false,
   ): Promise<Response> =>
     fetch(endpoint, {
       method: "POST",
@@ -203,9 +248,16 @@ export async function POST(request: Request) {
       },
       body: JSON.stringify({
         model: model || undefined,
-        messages: withSearch
-          ? [{ role: "system", content: searchNote }, ...outbound]
-          : outbound,
+        messages:
+          withSearch || noTools
+            ? [
+                {
+                  role: "system",
+                  content: withSearch ? searchNote : noToolsNote,
+                },
+                ...outbound,
+              ]
+            : outbound,
         stream: true,
         ...(withThinking
           ? {
@@ -228,6 +280,14 @@ export async function POST(request: Request) {
               // an observation timestamp). The reference app relies on this
               // exact chunk; without it, a ran-or-not search is invisible.
               stream_options: { include_usage: true },
+            }
+          : {}),
+        ...(noTools
+          ? {
+              // The OpenAI-standard "talk, don't call tools" switch, alongside
+              // the note because strict servers drop unknown fields and one of
+              // the two lands on every shape we have measured.
+              tool_choice: "none",
             }
           : {}),
       }),
@@ -254,8 +314,11 @@ export async function POST(request: Request) {
     // Which knob combination actually reached the server: the evidence
     // detector below needs to know whether the winning request carried the
     // search fields (and with them the search note), so a plain turn is never
-    // mistaken for a searched one.
+    // mistaken for a searched one — and the no-tool replay has to reuse the
+    // SAME thinking knobs this server already accepted, not the ones a replay
+    // had to drop.
     let attemptedSearch = askSearch;
+    let attemptedThinking = askThinking;
     const replays: [boolean, boolean][] = [];
     if (askSearch) replays.push([askThinking, false]);
     if (askThinking) replays.push([false, askSearch]);
@@ -268,6 +331,7 @@ export async function POST(request: Request) {
         if (askThinking && !withThinking) thinkingRejected.add(key);
         upstream = retry;
         attemptedSearch = withSearch;
+        attemptedThinking = withThinking;
       } else {
         await retry.text().catch(() => "");
       }
@@ -286,6 +350,27 @@ export async function POST(request: Request) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
+        const enqueue = (text: string) => controller.enqueue(encoder.encode(text));
+        // One pass over an upstream stream, markers and all, reporting what it
+        // turned out to hold.
+        const pump = async (
+          res: Response,
+          expectedTokens: number,
+        ): Promise<StreamOutcome> => {
+          const outcome: StreamOutcome = {
+            textChars: 0,
+            toolCall: false,
+            reasoningText: "",
+          };
+          for await (const delta of streamContent(
+            res.body,
+            expectedTokens,
+            outcome,
+          )) {
+            enqueue(delta);
+          }
+          return outcome;
+        };
         try {
           // Feed the searched-evidence detector what the winning request
           // actually sent: the search note only rode along when the fields
@@ -293,8 +378,44 @@ export async function POST(request: Request) {
           const expectedTokens = attemptedSearch
             ? (searchNote.length + sentTextChars) / CHARS_PER_TOKEN
             : 0;
-          for await (const delta of streamContent(upstream.body, expectedTokens)) {
-            controller.enqueue(encoder.encode(delta));
+          let outcome = await pump(upstream, expectedTokens);
+
+          // A turn that streamed any reply at all is done. A turn that streamed
+          // NOTHING is not the model having nothing to say: measured against
+          // the user's PolyStrata server, the chat template baked into the
+          // served model always advertises `google_search:search` (GET /mcp
+          // lists no servers at all — it is in the template, not the server),
+          // so a current-facts question answers with a bare tool call, the
+          // engine stops at finish_reason "tool_calls" waiting for a client
+          // that does not exist, and the user sees an empty bubble. Asking the
+          // same turn again with the tools taken away answers in 3-5 s, so
+          // replay it ONCE that way: the thinking knobs this server already
+          // accepted stay, the search fields and their note go, since a search
+          // is exactly what cannot be honoured here. Deliberately not
+          // remembered per server: a host whose search loop really does run
+          // needs this only when the model goes off-script, and never asking
+          // again is the price of never disabling a working search.
+          if (outcome.textChars === 0) {
+            const retry = await askUpstream(
+              attemptedThinking,
+              false,
+              true,
+            ).catch(() => null);
+            if (retry && retry.ok && retry.body)
+              outcome = await pump(retry, 0);
+          }
+
+          // Last resort, so a reply cannot come back as an empty bubble: if the
+          // replay had no answer either, the model's own thinking is the only
+          // text that came back, and showing it beats showing nothing.
+          if (outcome.textChars === 0) {
+            const thinking = outcome.reasoningText.trim();
+            enqueue(
+              thinking ||
+                (outcome.toolCall
+                  ? "The reply ended in a tool call, and this server does not run tools, so there was no text to show."
+                  : "The server returned no text for this reply."),
+            );
           }
           controller.close();
         } catch (err) {

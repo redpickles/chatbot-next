@@ -60,7 +60,12 @@ Thinking, web search and pictures depend on what your server offers, and none of
 can break the app: the lightbulb rides all three thinking knobs at once and the proxy
 replays without the ones your server rejects, the globe's search fields only do anything
 on a server with a search tool (Unsloth Studio / llama-server hosts), and pictures only
-reach models with vision. A server that ignores a knob answers exactly as before.
+reach models with vision. A server that ignores a knob answers exactly as before. A reply
+also never comes back empty: a model can end its turn by asking for a tool the server
+will not run (some chat templates advertise a search tool the server has no way to use),
+which used to stream nothing at all; the proxy now notices the empty turn, asks again
+with the tools taken away, and you get an honest answer from the model's own knowledge —
+without the "Searched the web" chip, which still appears only on proof of a real search.
 
 ## Setup
 
@@ -133,7 +138,16 @@ npm start
   evidence that the search really ran (an `event: …tool…` SSE line, or a usage chunk
   whose `prompt_tokens` jump far above what was sent) and stamps that reply, which is
   what the "Searched the web" chip reports — the tool loop itself emits no markers on
-  these servers. Pictures ride as `Message.images` and are turned into the OpenAI
+  these servers. A turn that streams **no visible text at all** is treated as a failed turn, not an
+  empty answer: measured against PolyStrata's Gemma build the chat template itself advertises
+  `google_search:search` (`GET /mcp` lists no servers at all, so it is the template, not the
+  server), and a current-facts question then ends at `finish_reason: "tool_calls"` with nothing to
+  show — the engine waits for a client that will not run the tool. The route notices the empty turn
+  and replays it once with the tools taken away (`tool_choice: "none"` plus a system note that no
+  tool is available), which answers in a few seconds from the model's own knowledge. Only if even
+  that comes back empty does it fall back to showing the reasoning that streamed, so a reply is
+  never a blank bubble; the replay carries no search fields, so it can never light the "Searched the
+  web" chip. Pictures ride as `Message.images` and are turned into the OpenAI
   multimodal `content` parts here, and only here, on the request itself.
 - `app/api/models/route.ts` — lists available models from `/v1/models` (and sends the
   API key as a `Bearer` header when Settings has one).
