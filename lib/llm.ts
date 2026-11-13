@@ -21,6 +21,13 @@ export interface Message {
   // the bubble wears a quiet "⏹ stopped" chip instead of an error. Optional,
   // so old chats load untouched and only stopped turns wear the chip.
   stopped?: boolean;
+  // How fast an assistant reply streamed, in estimated tokens per second
+  // (CHARS_PER_TOKEN below). runStream re-stamps it on every streamed commit,
+  // so the bubble shows a live readout that settles into the reply's average,
+  // and the final value rides the chat file so a finished or stopped reply still
+  // says what it ran at. Optional, so old chats load untouched and a reply that
+  // streamed too little to measure carries no number.
+  speed?: number;
 }
 
 // LocalStorage keys for user configuration.
@@ -57,6 +64,16 @@ export const THINKING_DEFAULT = true;
 // silently pays. See app/api/chat for the knob it puts on the wire.
 export const WEB_SEARCH_DEFAULT = false;
 
+// The app's one estimate of how many characters a model token costs. The chat
+// route measures the searched-evidence prompt jump in these units, the context
+// budget is sized from it (12k characters ≈ half a default 4096-token window),
+// and the reply's tok/s readout converts streamed characters with it — the
+// proxy reads the upstream usage chunk for its own heuristic and forwards only
+// text, so a real token count never reaches the browser. ≈3.5 is the rule of
+// thumb the reference app's heuristic is built on: English prose sits close to
+// it, code and CJK do not — good enough for a budget and a footnote, not a meter.
+export const CHARS_PER_TOKEN = 3.5;
+
 // Chat text size as a multiplier of the default (1 = as the stylesheet is
 // written). Range is deliberately narrow: much below 0.7 is unreadable, much
 // above 1.7 makes bubbles overflow their window.
@@ -73,9 +90,9 @@ export function clampFontScale(scale: number): number {
 // this many characters of content (storage and chat files keep the FULL thread
 // — only the request is cut, see trimForWire in Chat.tsx). Local servers have
 // fixed context windows (Ollama and llama.cpp default to 4096 tokens ≈ 14k
-// chars at the ≈3.5 chars/token rule the chat route already uses), so the
-// default sits at roughly HALF a default window, leaving the rest for the
-// reply; bigger-window servers slide it up, tiny ones down.
+// chars at CHARS_PER_TOKEN), so the default sits at roughly HALF a default
+// window, leaving the rest for the reply; bigger-window servers slide it up,
+// tiny ones down.
 export const CONTEXT_BUDGET_DEFAULT = 12_000;
 export const CONTEXT_BUDGET_MIN = 2_000;
 export const CONTEXT_BUDGET_MAX = 128_000;

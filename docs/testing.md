@@ -21,6 +21,16 @@ code comments; it does not restate them.
   log line, composer refocused, no ⚠ bubble; Esc/⏹ before any visible token DROPS the
   empty placeholder (chat ends on the user turn). Stop is client-side only — the mock
   finishes its SSE regardless; that is expected (see impl notes "Stopping a reply").
+- **Speed-readout checks** need a mock that paces against an **absolute deadline**
+  (`setTimeout(tick, Math.max(0, t0 + i*EVERY - Date.now()))`), never `setTimeout(tick, EVERY)`: the latter
+  drifts by its own overhead and made the first attempt's number unverifiable. 32 chars every 100ms reads as
+  **91.4 tok/s** expected (`chars / 3.5 / seconds`). Prove: the readout appears only once the reply's text has
+  been spanning ≥`speedMinMs`, counts up, settles on the expected figure, stays after `[DONE]` (lag `[DONE]` by
+  one full gap, so a client that charged stream teardown to speed would show it), comes back off disk after a
+  reload, and a mid-stream Stop leaves BOTH the "⏹ stopped" chip and the speed it ran at — with exactly ONE
+  `POST /api/chats/save`. A mock that buffers its whole answer shows NO readout: that is the intended answer,
+  not a bug. Make the mock self-terminate after ~60s — a forgotten listener on the mock port is the classic
+  "port already in use".
 - For **wire-shape** checks write an echo mock that answers with the request it received
   (byte count, parsed top-level keys, the whole `messages` array) as SSE — that is how the
   thinking knobs, the search fields and the OpenAI `image_url` content parts were confirmed.
@@ -39,8 +49,11 @@ code comments; it does not restate them.
 
 ## Repointing the app at a mock
 
-- `chatbox.base_url` in localStorage is what the app posts to. Write the old value back
-  afterwards: **removing** the key silently falls back to `http://localhost:11434`.
+- The URL the app posts to is the **active connection's** `baseUrl`: write `chatbox.connections` (JSON array of
+  `{id,name,baseUrl,apiKey}`) plus `chatbox.active_connection` (one of those ids), reload, done — this is what the app reads
+  whenever ANY connection exists. `chatbox.base_url`/`chatbox.api_key` only seed a first connection when `chatbox.connections`
+  is absent, and with no connection at all the app silently falls back to `http://localhost:11434`, so restore whatever was
+  there afterwards rather than deleting the keys.
 - Skip the repoint entirely when you only care about the wire: `POST /api/chat` straight
   from the page with the mock's URL in the `baseUrl` field. Nothing user-visible changes and
   no `data/storage/` byte moves.
@@ -112,6 +125,16 @@ top-level `await`.
 - A range input's thumb and a `clamp()`'d fixed box cannot be verified by reading the stylesheet:
   measure the live element, and for a short-screen check set an inline `max-height` on `.modal`
   (a PERCENT max-height would not clamp — an over-tall grid item grows its implicit row).
+- `.send-btn` is disabled whenever the composer is EMPTY, so it cannot answer "is a reply still
+  streaming?" — a poll on it never ends. Ask `.stop-btn` instead: the ⏹ slot is always in the DOM,
+  `disabled` exactly while nothing streams.
+- `browser.screenshot` needs the tab actually VISIBLE on the desktop (focus alone is not enough);
+  `getComputedStyle` needs nothing, so read font size / colour / `text-align` / `font-variant-numeric`
+  from the live element rather than chasing a picture of it.
+- Chat titles are cut at 40 characters the moment they are made, so a script that hunts its own test
+  chat matches the TRUNCATED title, never the full prompt it typed.
+- After a reload the app opens on the welcome screen with no chat selected — a sidebar click on
+  `.chat-item` is required before anything from the chat file (bubbles, footnotes) is in the DOM.
 
 ## Chat storage on disk
 

@@ -15,6 +15,11 @@ interface Props {
 const thinkingPlaceholder = <span className="thinking">Thinking...</span>;
 const waitingPlaceholder = <span className="waiting">...</span>;
 
+// Readout precision for the tok/s footnote: below 100 a decimal carries real
+// information (8.7 is not 9), and at or above it the fraction is noise — no
+// local server holds 143.6 steady — so it rounds whole.
+const speedLabel = (n: number) => (n >= 100 ? String(Math.round(n)) : n.toFixed(1));
+
 export default function Message({ message, waiting, thinking }: Props) {
   const { role } = message;
   const isAssistant = role === "assistant";
@@ -53,6 +58,16 @@ export default function Message({ message, waiting, thinking }: Props) {
             footnote, deliberately NOT the red error channel. */}
         {message.stopped && isAssistant ? (
           <div className="stopped">⏹ stopped</div>
+        ) : null}
+        {/* The speed readout: how fast this reply's text streamed, in estimated
+            tokens/second (runStream times the text only, so neither the wait for
+            the server's first byte nor a reasoning phase is charged). It updates
+            as the reply streams and the finished figure is kept with the chat,
+            so a reply read later still says what it ran at. A measurement ABOUT
+            the answer rather than part of it, hence the small print and the
+            right edge, away from the searched/stopped footnotes on the left. */}
+        {message.speed && isAssistant ? (
+          <div className="speed">{speedLabel(message.speed)} tok/s</div>
         ) : null}
         {message.images?.map((src, i) => (
           <img key={i} className="attached-image" src={src} alt={`Attached image ${i + 1}`} />

@@ -1,4 +1,4 @@
-import { chatUrl } from "@/lib/llm";
+import { chatUrl, CHARS_PER_TOKEN } from "@/lib/llm";
 import type { Message } from "@/lib/llm";
 
 // Proxy the chat request to the configured local LLM and stream back the
@@ -289,9 +289,9 @@ export async function POST(request: Request) {
         try {
           // Feed the searched-evidence detector what the winning request
           // actually sent: the search note only rode along when the fields
-          // did, and characters ≈ 3.5 tokens is the reference's rule of thumb.
+          // did, and the ≈3.5 chars/token rule is the shared CHARS_PER_TOKEN.
           const expectedTokens = attemptedSearch
-            ? (searchNote.length + sentTextChars) / 3.5
+            ? (searchNote.length + sentTextChars) / CHARS_PER_TOKEN
             : 0;
           for await (const delta of streamContent(upstream.body, expectedTokens)) {
             controller.enqueue(encoder.encode(delta));

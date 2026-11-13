@@ -17,4 +17,7 @@
 // 0.1.4.0 ships stopping a reply mid-generation: the ⏹ control (or Esc) ends a
 // streaming reply where the model has reached, keeping the streamed text with a
 // quiet chip instead of an error.
-export const appVersion = "0.1.4.0";
+// 0.1.5.0 shows how fast a reply is streaming: an estimated tokens-per-second
+// readout in the reply's corner that counts up as the text arrives and stays on
+// the bubble afterwards, kept with the chat.
+export const appVersion = "0.1.5.0";

@@ -253,10 +253,10 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   `strict*` and `think` for models named `knob*` proved capable → ONE POST with all knobs; strict → tools+think 400 → think-only
   200 → memo → every later message ONE POST still carrying think knobs; knob-server → both 400 → think-only 400 → tools-only
   200 → think memo → next message ONE tools-only POST.
-- `streamContent`'s `expectedTokens` is `(searchNote.length + sentTextChars) / 3.5` — characters ≈ 3.5 tokens is the reference
-  app's rule of thumb — and only when the WINNING request carried the search fields, so a plain turn is never mistaken for a
-  searched one. Counting the stored messages can only bias the threshold upward (pictures ride a sibling field and would inflate
-  the server's count in a different unit), never downward.
+- `streamContent`'s `expectedTokens` is `(searchNote.length + sentTextChars) / CHARS_PER_TOKEN` (`lib/llm.ts`; characters ≈ 3.5
+  tokens is the reference app's rule of thumb) — and only when the WINNING request carried the search fields, so a plain turn is
+  never mistaken for a searched one. Counting the stored messages can only bias the threshold upward (pictures ride a sibling field
+  and would inflate the server's count in a different unit), never downward.
 
 ## Chats on disk (`lib/storage.ts`, `app/api/chats/route.ts`)
 
@@ -379,6 +379,43 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   (llama-server-family does; Ollama has historically kept computing), and llama-family servers answer
   one sequence at a time, so a fast re-ask can still queue behind a generation finishing server-side.
   Do NOT build a server-cancel path on that assumption without probing the user's actual servers.
+
+## Streaming speed readout (`components/Chat.tsx`, `components/Message.tsx`, `lib/llm.ts`)
+
+- The user regret this answers: "how fast is my machine actually answering?" The upstream `usage` chunk reaches `app/api/chat`
+  only (it is what the searched-evidence heuristic reads) and is never forwarded, so the browser holds text deltas and a clock —
+  every figure shown is an ESTIMATE through `CHARS_PER_TOKEN`, never a token count. Do not "fix" this by asking the server for
+  counts: llama-family servers report `prompt_tokens` jumps mid-stream, and the readout would then disagree with its own unit.
+- **The window is the first to the last VISIBLE character** (`firstTextAt`/`lastTextAt`, set in the delta loop only when
+  `visible.length` actually GREW after the `\0`/`\u0001` markers were stripped). That excludes all three overheads a naive clock
+  charges: time-to-first-byte, a reasoning model's whole "Thinking…" phase (its deltas are markers, so they never grow
+  `visible`), and the tail between the last delta and `[DONE]`. Both ends must come from visible text — starting the clock at the
+  first DELTA (or stopping it at the loop's end) makes the number measure server overhead instead of decoding, which is exactly
+  what a tok/s figure is supposed to mean.
+- **Cumulative, not instantaneous**: `visible.length` over the whole measured span, never the last chunk's gap. A per-chunk
+  figure swings wildly (a burst, then a stall) and the bubble would shuffle numbers every 100ms commit; the cumulative readout
+  only drifts toward the reply's average and ends on it.
+- **`speedMinMs = 200` gates on the measured SPAN** (`lastTextAt - firstTextAt`), not on time since the send: over a few ms the
+  figure is pure chunk-boundary noise (one delta in 8ms reads as 400 tok/s), and commits land every `commitEveryMs`, so the floor
+  guarantees the FIRST number shown comes from a real sample. A server that buffers the whole answer into one burst has no span
+  at all and shows no readout — "nothing to measure" beats inventing a number. Keep the gate on the span: gating on elapsed-since-
+  send would happily print one token measured across a long thinking pause.
+- **The readout rides `flush()`** — it is computed inside the existing batched commit and stamped with
+  `...(speed > 0 ? { speed } : {})`, so there is no separate state, no extra render, and no second save path. The LAST flush of a
+  reply leaves its average on the bubble, and it lands before `finally` flips `isStreaming`, so the one-POST-per-reply contract
+  still holds (finished, failed, stopped alike — a stopped half reply keeps the speed it ran at alongside `⏹ stopped`).
+  `speed > 0` rather than `!== undefined` so an unmeasurable reply stores NO field instead of `0`.
+- `speed?: number` on `Message` is UI metadata only, exactly like `stopped`/`searched`: `lib/storage.ts` passes it through, old
+  chat files load untouched, and `app/api/chat` rebuilds every wire message as `{ role, content }` (plus image parts), so the
+  number never travels to the model server and cannot change an answer.
+- Display: `speedLabel` gives one decimal below 100 (8.7 is not 9) and whole numbers at/above it (no local server holds 143.6
+  steady). `.speed` is 12px `--muted`, `text-align: right`, monospace + `font-variant-numeric: tabular-nums` — the right edge
+  keeps a measurement ABOUT the answer out of the left-aligned searched/stopped footnotes, and tabular figures stop the ticking
+  digits from shuffling sideways while the reply streams.
+- **Verified against a deadline-paced mock** (recipe in `docs/testing.md`): 32 chars every 100ms = 91.4 tok/s expected; the live
+  readout ticked down from ~116 and settled at 93.6, a stopped half reply kept both the chip and 99.1 tok/s, each reply cost
+  exactly ONE `POST /api/chats/save`, and the figure came back off disk after a reload. The mock paces with absolute deadlines;
+  a naive `setTimeout(tick, EVERY_MS)` drifts and made the first attempt's number unverifiable.
 
 ## Math rendering (`components/Markdown.tsx`, `app/layout.tsx`, `public/katex/`)
 

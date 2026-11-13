@@ -362,6 +362,21 @@ textarea {
   color: var(--muted);
 }
 
+/* The speed readout: how fast the reply's text streamed, in estimated
+   tokens/second (see runStream). A footnote line in the same small print as the
+   searched/stopped chips, but pushed to the RIGHT edge so a measurement about
+   the answer never reads as part of it. Monospace with tabular figures: the
+   live count changes with every streamed commit, and without this the digits
+   would shuffle sideways as they tick. */
+.speed {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
 .msg.user .bubble {
   background: var(--user-bubble);
   border-color: transparent;

@@ -12,6 +12,7 @@ import {
   THINKING_DEFAULT,
   WEB_SEARCH_DEFAULT,
   CONTEXT_BUDGET_DEFAULT,
+  CHARS_PER_TOKEN,
   loadConnections,
   loadLegacyChats,
   loadFontScale,
@@ -336,8 +337,9 @@ const noMessages: MessageType[] = [];
 //   assistant turn up front is what some strict chat templates reject. The
 //   route later puts its own search-note BEFORE this one; two system
 //   messages read fine on llama-family templates.
-// - The budget counts CONTENT characters (≈ 3.5 chars ≈ 1 token — the same
-//   rule of thumb app/api/chat uses for its searched-evidence threshold);
+// - The budget counts CONTENT characters, a number sized through CHARS_PER_TOKEN
+//   (lib/llm.ts — the same estimate app/api/chat uses for its searched-evidence
+//   threshold);
 //   the default sits at ~12k ≈ half of the 4096-token context Ollama and
 //   llama.cpp default to, leaving the other half for the reply. Settings
 //   moves it (see `contextBudget` state + `loadContextBudget` below).
@@ -417,6 +419,15 @@ const trimForWire = (messages: MessageType[], budget: number): MessageType[] => 
 // Cadence for runStream's batched streaming commits: text deltas wait this
 // long (ms) before they are committed to `chats`; see the loop's comments.
 const commitEveryMs = 100;
+
+// The minimum span, in ms, between the first and the last visible character of
+// a reply before runStream reports a tok/s readout. Measured over a few
+// milliseconds the number is pure chunk-boundary noise (one delta in 8ms reads
+// as 400 tok/s), and commits land every commitEveryMs, so this floor guarantees
+// the first figure shown comes from a real sample. A reply whose text arrives
+// inside the floor — one buffered burst, or a couple of tokens — shows no
+// readout at all, which is the honest answer.
+const speedMinMs = 200;
 
 export default function Chat() {
   const [baseUrl, setBaseUrl] = useState<string>(DEFAULT_BASE_URL);
@@ -989,12 +1000,32 @@ export default function Chat() {
     let pushed = "";
     let pushedThinking = false;
     let pushedSearch = false;
+    // Streaming speed of THIS reply, in estimated tokens/second: the text that
+    // has arrived, counted through CHARS_PER_TOKEN, over the time BETWEEN the
+    // first and the last visible character — so neither the wait for the
+    // server's first byte, nor a reasoning model's long "Thinking…" phase, nor
+    // the tail between the last token and the stream's [DONE] is charged to the
+    // reply's speed (all three are server overhead, not decoding). Cumulative
+    // (all the text ÷ all its time) rather than the last chunk's gap, which is
+    // what keeps the readout from jittering at every commit. A server that
+    // buffers its whole answer into one burst has no interval to measure, so it
+    // reads as "nothing to report" rather than inventing a figure.
+    let firstTextAt = 0;
+    let lastTextAt = 0;
+    let speed = 0;
 
     // One commit: replace the streaming bubble with all text received so
     // far and merge the latched flags; the thinking flag is Chat-level
     // state (it drives the waiting indicator on that bubble), not part
     // of the message, so it rides the same flush.
     const flush = () => {
+      // The speed readout rides the SAME commit as the text — no separate
+      // state, no extra render — so the last flush of a reply is what leaves its
+      // average stamped on the bubble, and it reaches disk through the one POST.
+      const elapsed = lastTextAt - firstTextAt;
+      if (elapsed >= speedMinMs) {
+        speed = (visible.length / CHARS_PER_TOKEN) / (elapsed / 1000);
+      }
       pushed = visible;
       pushedSearch = seenSearch;
       setChats((prev) =>
@@ -1004,7 +1035,12 @@ export default function Chat() {
                 ...c,
                 messages: c.messages.map((m, i) =>
                   i === c.messages.length - 1
-                    ? { ...m, content: visible, ...(seenSearch ? { searched: true } : {}) }
+                    ? {
+                        ...m,
+                        content: visible,
+                        ...(seenSearch ? { searched: true } : {}),
+                        ...(speed > 0 ? { speed } : {}),
+                      }
                     : m,
                 ),
               }
@@ -1061,7 +1097,15 @@ export default function Chat() {
         const delta = decoder.decode(value, { stream: true });
         if (delta.includes(thinkingMarker)) seenThinking = true;
         if (delta.includes(searchMarker)) seenSearch = true;
+        const beforeText = visible.length;
         visible += delta.replaceAll(thinkingMarker, "").replaceAll(searchMarker, "");
+        // Both ends of the speed clock come from VISIBLE text: reasoning deltas
+        // arrive as markers and are stripped above, so a thinking model's whole
+        // "Thinking…" phase never enters the measurement.
+        if (visible.length > beforeText) {
+          if (firstTextAt === 0) firstTextAt = performance.now();
+          lastTextAt = performance.now();
+        }
 
         const textGrew = visible.length > pushed.length;
         const searchFlipped = seenSearch && !pushedSearch;
