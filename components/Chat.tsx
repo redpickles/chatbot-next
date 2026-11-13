@@ -1305,7 +1305,7 @@ export default function Chat() {
       slot: Number(win?.dataset.slot ?? 1),
       x: e.clientX,
       y: e.clientY,
-      text: selected !== "" ? selected : (bubbleAt(e.clientX, e.clientY, win)?.innerText ?? ""),
+      text: selected !== "" ? selected : bubbleText(bubbleAt(e.clientX, e.clientY, win)),
     });
     setMenuNote(null);
   };
@@ -1324,6 +1324,15 @@ export default function Chat() {
     }
     return last;
   };
+
+  // What a bubble contributes to Copy and to a filed dive: the ANSWER only. The
+  // footnote lines (🌐 searched, ⏹ stopped, the tok/s readout) are metadata
+  // ABOUT the reply, and reading the whole bubble's innerText hands them to the
+  // clipboard — and to the model, as part of a dive ask. An assistant bubble
+  // nests its text in Markdown's own `.markdown` element; a user bubble has none
+  // and keeps its plain text (attached-picture alt text included, as before).
+  const bubbleText = (bubble: HTMLElement | null) =>
+    bubble?.querySelector<HTMLElement>(".markdown")?.innerText ?? bubble?.innerText ?? "";
 
   // Both clipboard handlers stay synchronous on the click: the Clipboard API
   // needs the transient user activation that the click carries, and React 19

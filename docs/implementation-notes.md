@@ -165,6 +165,15 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   the OLD 200px box ran `100vh - 170px` → `200px` → `232px` → `299px`, then the 226px six-item box used
   `100vh - 282px`, the seven-item one `100vh - 319px`; the 356px value belongs to the 226px eight-item box.
 
+- **Copy text is the bubble's ANSWER only** (`bubbleText` in `Chat.tsx`): reading `bubbleAt(...).innerText`
+  also captured the footnote lines — 🌐 searched, ⏹ stopped and the tok/s readout — so a right-click with no
+  selection put them on the clipboard, and a dive filed that way sent them to the model as part of the ask.
+  An assistant bubble nests its text in Markdown's own `.markdown` element, which is what `bubbleText` reads;
+  a user bubble has none and keeps plain `innerText` (picture alt text included, as before). `app/globals.css`
+  gives all three footnote classes `user-select: none` so the DRAG-SELECTION path (the other way a dive is
+  filed) skips them too. Both proved live against a saved searched reply: `bubble.innerText` contains
+  "Searched the web" while the intercepted `clipboard.writeText` text and the whole-bubble selection do not.
+
 ## Attachments and pictures (`components/Chat.tsx`, `lib/llm.ts`, `app/api/chat/route.ts`)
 
 - A web page cannot list local files, so the control is an invisible `<input type="file">` (`.attach-input`,

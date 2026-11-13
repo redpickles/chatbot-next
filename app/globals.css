@@ -377,6 +377,18 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* Footnote lines are metadata ABOUT the reply, not its text. Keep them out of a
+   drag-selection so a dive filed from selected text — or a Ctrl+C inside the
+   bubble — never carries "Searched the web", "stopped" or a tok/s figure to the
+   clipboard or to the model. The right-click path already excludes them; see
+   bubbleText in Chat.tsx. */
+.searched,
+.stopped,
+.speed {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .msg.user .bubble {
   background: var(--user-bubble);
   border-color: transparent;

@@ -17,8 +17,13 @@ const waitingPlaceholder = <span className="waiting">...</span>;
 
 // Readout precision for the tok/s footnote: below 100 a decimal carries real
 // information (8.7 is not 9), and at or above it the fraction is noise — no
-// local server holds 143.6 steady — so it rounds whole.
-const speedLabel = (n: number) => (n >= 100 ? String(Math.round(n)) : n.toFixed(1));
+// local server holds 143.6 steady — so it rounds whole. Round FIRST, then
+// choose the format: 99.96 is 100.0 on either branch, and printing "100.0"
+// would contradict the whole-number rule it just fell under.
+const speedLabel = (n: number) => {
+  const tenth = Math.round(n * 10) / 10;
+  return tenth >= 100 ? String(Math.round(tenth)) : tenth.toFixed(1);
+};
 
 export default function Message({ message, waiting, thinking }: Props) {
   const { role } = message;
