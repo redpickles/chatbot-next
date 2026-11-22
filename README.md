@@ -58,9 +58,13 @@ ollama pull qwen2.5     # download a model
 
 Thinking, web search and pictures depend on what your server offers, and none of them
 can break the app: the lightbulb rides all three thinking knobs at once and the proxy
-replays without the ones your server rejects, the globe's search fields only do anything
-on a server with a search tool (Unsloth Studio / llama-server hosts), and pictures only
-reach models with vision. A server that ignores a knob answers exactly as before. A reply
+replays without the ones your server rejects, and pictures only reach models with vision.
+Web search needs a server that really runs a search tool, and the proxy asks each kind in
+its own dialect — Unsloth Studio / llama-server hosts get `enable_tools` +
+`enabled_tools: ["web_search"]`, a PolyStrata server (recognized by its own `GET /mcp`
+route, which also lists the search tools the model may call) gets its `strata_mcp` flag,
+and a server with neither just gets the plain request and answers from memory. A server
+that ignores a knob answers exactly as before. A reply
 also never comes back empty: a model can end its turn by asking for a tool the server
 will not run (some chat templates advertise a search tool the server has no way to use),
 which used to stream nothing at all; the proxy now notices the empty turn, asks again
@@ -129,24 +133,36 @@ npm start
   recognise; the route then replays the same request dropping one knob kind at
   a time and remembers which knob that (base URL, model) pair rejects, so a
   server that cannot be told pays one request per message from then on.
-  The globe adds the web-search fields that actually run a search on llama-server hosts
-  (`enable_tools: true`, `enabled_tools: ["web_search"]`, `permission_mode: "off"`
+  The globe asks for a search in the dialect the server actually speaks. Which dialect that
+  is comes from probing `GET {base}/mcp` once per connection while the globe is on: the
+  `servers` array in that reply is PolyStrata's fingerprint (nothing else answers that route),
+  and it also gives the real tool names the model must call (`duckduckgo__search`). A
+  PolyStrata turn then carries the single top-level `strata_mcp: true` and nothing else — that
+  server runs a tool loop of its own (search, fetch a result page, resume generation with the
+  results already in context) — while every other host gets the llama-server / Unsloth Studio
+  fields (`enable_tools: true`, `enabled_tools: ["web_search"]`, `permission_mode: "off"`
   — Studio defaults to tool *confirmation*, which rejects a streaming tool call —
-  plus `stream_options: { include_usage: true }`) together with a system note that
-  tells the model live search is enabled and names today's date; without that note
-  models refuse to browse even when the tools are offered. The proxy watches for hard
-  evidence that the search really ran (an `event: …tool…` SSE line, or a usage chunk
-  whose `prompt_tokens` jump far above what was sent) and stamps that reply, which is
-  what the "Searched the web" chip reports — the tool loop itself emits no markers on
-  these servers. A turn that streams **no visible text at all** is treated as a failed turn, not an
-  empty answer: measured against PolyStrata's Gemma build the chat template itself advertises
-  `google_search:search` (`GET /mcp` lists no servers at all, so it is the template, not the
-  server), and a current-facts question then ends at `finish_reason: "tool_calls"` with nothing to
+  plus `stream_options: { include_usage: true }`). Sending the wrong dialect is worse than
+  useless: measured on PolyStrata, the Studio fields return a 200 and are silently ignored, so
+  the reply would come from memory while the user waited for a search that never started. Either
+  dialect also carries a system note telling the model live search is enabled and naming today's
+  date (without that note models refuse to browse even when the tools are offered), and on
+  PolyStrata that note lists its exact tool names, because the served chat template still
+  advertises a dead `google_search:search` alongside them. The proxy watches for hard
+  evidence that the search really ran and stamps that reply, which is
+  what the "Searched the web" chip reports: on PolyStrata the top-level `strata_mcp` chunks it
+  writes for every tool call (`event:"result"` with `ok: true`), and on a silent llama-server
+  host an `event: …tool…` SSE line or a usage chunk
+  whose `prompt_tokens` jump far above what was sent. A turn that streams **no visible text at all** is treated as a failed turn, not an
+  empty answer: PolyStrata's Gemma template advertises that dead `google_search:search` even on a
+  turn that did not ask for one, and a current-facts question then ends at `finish_reason: "tool_calls"` with nothing to
   show — the engine waits for a client that will not run the tool. The route notices the empty turn
   and replays it once with the tools taken away (`tool_choice: "none"` plus a system note that no
   tool is available), which answers in a few seconds from the model's own knowledge. Only if even
   that comes back empty does it fall back to showing the reasoning that streamed, so a reply is
-  never a blank bubble; the replay carries no search fields, so it can never light the "Searched the
+  never a blank bubble; the replay carries no search fields at all — not even `strata_mcp`, since
+  that server takes `tool_choice: "none"` to mean "no tools" and then adds its MCP tools right
+  back — so it can never light the "Searched the
   web" chip. Pictures ride as `Message.images` and are turned into the OpenAI
   multimodal `content` parts here, and only here, on the request itself.
 - `app/api/models/route.ts` — lists available models from `/v1/models` (and sends the
@@ -159,6 +175,6 @@ npm start
 - `components/SettingsModal.tsx` — ⚙ modal: a **Connections** panel (each listed as name + base URL + masked key, the active one ringed; click a row to switch), then a **Connection name (required)** field, a **Base URL (this connection)** field and an **API key (this connection — optional)** field, with **Save changes to this connection** (writes name+URL+key into the active one at once), **+ Add a new connection** (saves them as a brand-new connection and switches to it), and **Forget this connection** (drops the active one), then model picker, **Test connection**, the **Chat text size** slider (a real `<input type="range">` at 70–170%, in steps of 5%, whose label shows the current percent) with a "↺ Default size" button under it, the **Context budget** slider (a real `<input type="range">` in k-characters units at 2–128, step 1, label showing the current value) with a "↺ Default context" button, and the **Colour scheme** grid — 20 live preview cells, the current one marked, clicking a cell switching the app. The URL and key boxes always mirror what is actually saved (they are re-copied by a `useEffect`, not seeded once by `useState`, because this component first renders while Settings is still closed). The modal body scrolls when its content exceeds the screen. The ✕ in its header is the only way to close the modal: the dim overlay behind it has no click handler, so outside clicks are swallowed rather than treated as a close.
 - `components/Message.tsx` / `components/Markdown.tsx` — message bubbles (with the waiting/"Thinking…" indicator while a reply hasn't started, and the "🌐 Searched the web" chip under a reply the proxy proved came from a live search, and the quiet "⏹ stopped" chip under a reply the user cut short mid-generation); assistant replies rendered as sanitized markdown, and LaTeX math rendered with `remark-math` + `rehype-katex` — the sanitizer runs **before** katex so everything the model wrote is still whitelisted while KaTeX's own markup is inserted afterwards. There are no role chips: the bubble itself says who spoke (yours are tinted `--user-bubble`, an assistant reply is markdown, an error is red), attached pictures render as `<img>` under your own message.
 - `lib/version.ts` — the app version, defined exactly once and imported by `Chat.tsx` for the top bar. Bump only for a significant release; nothing else in the repo (not even `package.json`) states a version.
-- `lib/llm.ts` — shared types (`Chat`, `Message` with the optional `images`, `searched` and `stopped` fields, `Connection`), the `chatbox.*` localStorage keys (`connections` — the saved list each carrying its own `apiKey` — plus `active_connection`, model, chat text size, context budget, thinking, web search, colour scheme), the connection helpers (`loadConnections`/`saveConnections`, `loadActiveConnection`/`saveActiveConnection`, `nameForUrl`), the budget clamp (`clampContextBudget`) and the `/v1` URL helpers. The legacy `chatbox.chats` key survives only to migrate an older install's chats into `data/storage/`; the legacy `chatbox.base_url`/`chatbox.api_key` survive only to seed an older install's single URL+key as a first connection.
+- `lib/llm.ts` — shared types (`Chat`, `Message` with the optional `images`, `searched` and `stopped` fields, `Connection`), the `chatbox.*` localStorage keys (`connections` — the saved list each carrying its own `apiKey` — plus `active_connection`, model, chat text size, context budget, thinking, web search, colour scheme), the connection helpers (`loadConnections`/`saveConnections`, `loadActiveConnection`/`saveActiveConnection`, `nameForUrl`), the budget clamp (`clampContextBudget`) and the endpoint URL helpers (`chatUrl`, `modelsUrl`, and `mcpUrl` — the last is PolyStrata's status route, which exists at the server root even under a `/v1` base URL). The legacy `chatbox.chats` key survives only to migrate an older install's chats into `data/storage/`; the legacy `chatbox.base_url`/`chatbox.api_key` survive only to seed an older install's single URL+key as a first connection.
 - `lib/themes.ts` — the 20 colour schemes. A scheme is nothing but a map of 13 CSS custom properties (`--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--user-bubble`, `--on-accent`, …); there are no theme-aware rules anywhere, so every hardcoded colour in `app/globals.css` became a var or a `color-mix()` wash, and picking a scheme writes its vars onto the root element.
 - `app/layout.tsx` — app shell: page metadata + Share Tech Mono logo font (self-hosted at build time via `next/font`; no Google Fonts at runtime), plus the `<link>` to the vendored KaTeX stylesheet at `/katex/katex.min.css` (`public/katex/`, repo root = Next's static folder), which is what lets math render offline.

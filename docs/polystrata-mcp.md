@@ -65,19 +65,43 @@ machine has no Python/Node, run it here and point PolyStrata at it over the LAN:
 ```
 
 started with `uvx duckduckgo-mcp-server --transport streamable-http --host 0.0.0.0 --port 7070`
-(Streamable HTTP only; PolyStrata rejects the old SSE transport).
+(Streamable HTTP only; PolyStrata rejects the old SSE transport). **Verified**: started this on
+`127.0.0.1:7070` on this PC and a raw JSON-RPC `POST /mcp` `initialize` returned HTTP 200 with
+`serverInfo:{name:"ddg-search"}`. Binding `0.0.0.0` lets anything on the LAN run tools on that PC —
+bind `127.0.0.1` and tunnel, or run on the PolyStrata box instead.
 
-## What still needs doing in the app
+## What the app does now (shipped, v0.1.6.0)
 
-Nothing upstream of the model works until the globe's request carries `"strata_mcp": true`.
-Planned, not yet implemented:
+All four items below are implemented in `app/api/chat/route.ts`; this file stays as the research
+record, and the wire contract lives in `docs/implementation-notes.md` ("Wire details").
 
-1. Probe `GET {baseUrl}/mcp` once per base URL (with the API key). JSON with a `servers` array ⇒
-   PolyStrata; remember per base URL. Send `strata_mcp: true` only there, so llama-server / Unsloth
-   Studio keep getting exactly the fields they understand.
-2. Feed the real `servers[].tools[].name` values into `searchNote` so the model is told the exact
-   names it can call (`web__search`), not "the search tool".
-3. Light the searched chip on `strata_mcp` chunks with `event:"result"` (`ok: true`), instead of
-   relying on the `prompt_tokens` jump for these servers.
-4. Do **not** add `strata_mcp` to the toolless replay — `tool_choice:"none"` plus MCP tools would
-   re-offer the tools (server.py:6617 zeroes the request's tools, then :6634 adds the MCP ones).
+1. `probeMcp` GETs `{base}/mcp` (key included, `mcpUrl` in `lib/llm.ts` strips a trailing `/v1`),
+   once per base URL + key while the globe is on. A JSON body with a `servers` array ⇒ PolyStrata.
+   A no/timeout/404 ⇒ "not PolyStrata" and the Studio fields go out unchanged; negatives are
+   retried after a minute, positives kept.
+2. The probe's `servers[].tools[].name` list is quoted INSIDE the search note. The real server is
+   named `duckduckgo`, not `web`, so the model is told `duckduckgo__search`,
+   `duckduckgo__fetch_content` and `duckduckgo__expand_link` — and told that any other name,
+   including the template's own `google_search:search`, cannot run.
+3. The chip lights on `strata_mcp` chunks with `event:"result"` and `ok:true`. The `tool_result`
+   line and the token-jump heuristic stay as second proofs for the other dialect.
+4. `strata_mcp` is never sent on the toolless replay.
+
+Measured on `10.0.0.35:8080` (`gemma-4-26b-a4b-ud-q4_k_m`) on 2026-11-22, all through the app's own
+`/api/chat`:
+
+- `GET /mcp` → `duckduckgo`, transport `http`, status `ready`, `serverInfo ddg-search`, 3 tools,
+  `settings {timeout_s:60, max_result_chars:20000, max_rounds:8}`.
+- A one-line weather question with `strata_mcp: true` ran 4 rounds (`search` → `fetch_content` →
+  `search` → `fetch_content`), prompt_tokens 1,822 → 5,156, `finish_reason:"stop"`, and the answer
+  quoted The Weather Network with an observation time. The same question without the flag ends on a
+  bare tool call with no text.
+- `strata_mcp: true` coexists with all three thinking knobs (200), and the Studio fields get a 200
+  but are IGNORED — hence probing instead of sending both dialects.
+- The route emits the search marker at byte ~26, before any answer text, so the chip lights during
+  the tool rounds rather than at the end.
+
+Known rough edges, not bugs: the DuckDuckGo server's `fetch_content` sometimes returns
+`Showing characters 0-0 of 0 total` (a scrape that came back empty); the model then searches again,
+which costs a round. `max_rounds` is the server's, and a turn that exhausts it answers from what it
+has.

@@ -121,6 +121,15 @@ export function modelsUrl(baseUrl: string): string {
   return `${base}/v1/models`;
 }
 
+// PolyStrata's MCP status endpoint (`GET /mcp`), which exists on no other
+// OpenAI-compatible server — so probing it is how the chat route tells that
+// server's search dialect apart without guessing. Unlike the two above it
+// serves at the SERVER ROOT even when a base URL carries the `/v1` prefix.
+export function mcpUrl(baseUrl: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, "");
+  return `${base.endsWith("/v1") ? base.slice(0, -3) : base}/mcp`;
+}
+
 // One named connection: a base URL and the API key that belongs to it.
 export interface Connection {
   id: string;

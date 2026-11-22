@@ -20,4 +20,8 @@
 // 0.1.5.0 shows how fast a reply is streaming: an estimated tokens-per-second
 // readout in the reply's corner that counts up as the text arrives and stays on
 // the bubble afterwards, kept with the chat.
-export const appVersion = "0.1.5.0";
+// 0.1.6.0 makes the web-search globe work against a PolyStrata server, which
+// needs its own `strata_mcp` request field and names its tools by server: the
+// proxy now recognizes that server, asks it in its own dialect, and lights the
+// searched chip on the activity it reports.
+export const appVersion = "0.1.6.0";

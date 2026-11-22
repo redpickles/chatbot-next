@@ -262,7 +262,31 @@ Deeper than the code comments; each item names the file it governs. Read alongsi
   `strict*` and `think` for models named `knob*` proved capable → ONE POST with all knobs; strict → tools+think 400 → think-only
   200 → memo → every later message ONE POST still carrying think knobs; knob-server → both 400 → think-only 400 → tools-only
   200 → think memo → next message ONE tools-only POST.
-- `streamContent`'s `expectedTokens` is `(searchNote.length + sentTextChars) / CHARS_PER_TOKEN` (`lib/llm.ts`; characters ≈ 3.5
+- Web search has TWO dialects, and the route picks one per turn: `probeMcp` GETs `{base}/mcp`
+  (`mcpUrl` in `lib/llm.ts` strips a trailing `/v1`; probed once per base URL + key, and only while
+  the globe is on) and a reply carrying a `servers` array is PolyStrata's fingerprint — no other
+  host answers that route. PolyStrata then gets ONLY `strata_mcp: true` plus `stream_options`,
+  every other host ONLY the Studio trio. Sending both is NOT a safe superset: PolyStrata returns a
+  200 for the Studio fields and ignores them, so the turn lands as an unsearched memory answer
+  while the user waits (measured on `10.0.0.35:8080`).
+- `searchNote(tools)` quotes the server's real tool names (`duckduckgo__search`) when the probe
+  listed any: PolyStrata merges each MCP tool into the prompt as `<server>__<tool>`, and the served
+  template advertises a dead `google_search:search` right beside them. `searchNoteText` is built
+  ONCE per turn because both the wire note and the `expectedTokens` estimate read it.
+- A negative probe is retried after `mcpNegativeTtlMs` (attaching an MCP server means editing
+  PolyStrata's config and restarting POLYSTRATA, never this app); a positive one lives for the
+  route module's lifetime. A probe that times out, 404s or refuses never fails the TURN — it just
+  means "not PolyStrata".
+- PolyStrata's own evidence is extra SSE chunks with a TOP-LEVEL `strata_mcp` field (`start` /
+  `call` / `result` / `limit`); `event:"result"` + `ok:true` is the chip trigger. It lands BEFORE
+  the first text byte, so the chip lights during the wait. Between rounds that server writes
+  `: keep-alive` comment lines, which the `data:`-only parser skips. `mcpEvidence` gates that
+  detector, `expectedTokens` gates the llama-server ones, so neither server is tested with the
+  other server's proof.
+- The empty-turn replay never carries `strata_mcp`: PolyStrata treats `tool_choice:"none"` as
+  "no tools", then adds its MCP tools back anyway, so the ask would come off the wire exactly as
+  it died.
+- `streamContent`'s `expectedTokens` is `(searchNoteText.length + sentTextChars) / CHARS_PER_TOKEN` (`lib/llm.ts`; characters ≈ 3.5
   tokens is the reference app's rule of thumb) — and only when the WINNING request carried the search fields, so a plain turn is
   never mistaken for a searched one. Counting the stored messages can only bias the threshold upward (pictures ride a sibling field
   and would inflate the server's count in a different unit), never downward.
