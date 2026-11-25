@@ -24,4 +24,7 @@
 // needs its own `strata_mcp` request field and names its tools by server: the
 // proxy now recognizes that server, asks it in its own dialect, and lights the
 // searched chip on the activity it reports.
-export const appVersion = "0.1.6.0";
+// 0.1.6.1 shows the model that produced a reply next to its tok/s readout: the
+// model is stamped on the assistant message at send time and printed in the
+// speed footnote, so a reply read later says which model ran it.
+export const appVersion = "0.1.6.1";

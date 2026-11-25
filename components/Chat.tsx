@@ -972,7 +972,7 @@ export default function Chat() {
 
     // Placeholder for the streaming assistant reply: while its content is still
     // empty, Message renders the waiting indicator inside this bubble.
-    const assistantMessage: MessageType = { role: "assistant", content: "" };
+    const assistantMessage: MessageType = { role: "assistant", content: "", ...(model ? { model } : {}) };
     setChats((prev) =>
       prev.map((c) =>
         c.id === chatId

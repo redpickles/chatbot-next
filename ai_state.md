@@ -9,7 +9,7 @@ Chatbot Next — Next.js 15 / React 19 chat UI for any local OpenAI-compatible L
 - Chat.tsx globals mirror localStorage; `baseUrl`/`apiKey` are the **active** `Connection`'s (each Connection owns its `apiKey`), and mirroring that pair is what keeps proxy / `runStream` / Test connection / model load unchanged.
 
 ## Status & Constraints
-- UNCOMMITTED (user commits): PolyStrata web search v0.1.6.0 (`route.ts`, `llm.ts`, `version.ts`, README, impl notes, `docs/polystrata-mcp.md`) + the user's `AGENTS.md` edit. HEAD `6d49a8c`.
+- UNCOMMITTED (user commits): PolyStrata web search v0.1.6.0 (`route.ts`, `llm.ts`, `version.ts`, README, impl notes, `docs/polystrata-mcp.md`) + model-name footnote v0.1.6.1 (`llm.ts`, `Chat.tsx`, `Message.tsx`, `version.ts`) + the user's `AGENTS.md` edit. HEAD `6d49a8c`.
 - Connections (0.1.3.0) still **never hand-clicked live**.
 - Version lives ONLY in `lib/version.ts`; bump for real releases, never routine fixes.
 - NEVER commit/stage/amend — the user commits; I suggest plain-text commit messages only.
@@ -33,6 +33,7 @@ Invariants that break silently; rationale lives in `docs/implementation-notes.md
 ## Session delta
 - **PolyStrata web search** IMPLEMENTED (v0.1.6.0), UNCOMMITTED, LIVE-VERIFIED through the app's own `/api/chat` vs `10.0.0.35:8080` (marker + live answer + thinking markers; fallbacks fast; `tsc` clean). NOT yet hand-clicked in the UI. Details: `docs/polystrata-mcp.md`; wire contract: impl notes "Wire details".
 - **Blank reply on web-search turns** COMMITTED (`8146518`). Racing all knob variants was REJECTED: the no-search variant answers first, silently disabling search.
+- **Model-name footnote** IMPLEMENTED (v0.1.6.1), UNCOMMITTED: assistant messages carry `model` (stamped at send time); the `.speed` footnote prints `model · N tok/s`. Old chats show only tok/s.
 - tok/s readout traps: impl notes "Streaming speed readout".
 
 ## Immediate next actions

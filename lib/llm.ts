@@ -21,6 +21,10 @@ export interface Message {
   // the bubble wears a quiet "⏹ stopped" chip instead of an error. Optional,
   // so old chats load untouched and only stopped turns wear the chip.
   stopped?: boolean;
+  // The model that produced this reply (the global selected model at send
+  // time). Optional, so old chats load untouched; the bubble shows it next to
+  // the tok/s readout.
+  model?: string;
   // How fast an assistant reply streamed, in estimated tokens per second
   // (CHARS_PER_TOKEN below). runStream re-stamps it on every streamed commit,
   // so the bubble shows a live readout that settles into the reply's average,

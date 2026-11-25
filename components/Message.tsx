@@ -71,8 +71,8 @@ export default function Message({ message, waiting, thinking }: Props) {
             so a reply read later still says what it ran at. A measurement ABOUT
             the answer rather than part of it, hence the small print and the
             right edge, away from the searched/stopped footnotes on the left. */}
-        {message.speed && isAssistant ? (
-          <div className="speed">{speedLabel(message.speed)} tok/s</div>
+        {(message.speed || message.model) && isAssistant ? (
+          <div className="speed">{message.model ? `${message.model}${message.speed ? " · " : ""}` : ""}{message.speed ? `${speedLabel(message.speed)} tok/s` : ""}</div>
         ) : null}
         {message.images?.map((src, i) => (
           <img key={i} className="attached-image" src={src} alt={`Attached image ${i + 1}`} />
