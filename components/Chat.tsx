@@ -726,6 +726,22 @@ export default function Chat() {
     }
   }, [theme]);
 
+  // ONE code path for both the model listing below and the Test button, so
+  // they can never disagree about what the active server offers (the same
+  // pattern the llm-connection-manager plugin uses). Reports the proxy's own
+  // ok flag too, so Test can tell "unreachable" from "reachable but listed
+  // nothing". Must be declared ABOVE the listing effect: its dependency array
+  // is evaluated during render, before a const declared later would exist.
+  const fetchModels = useCallback(async (url: string, key: string) => {
+    const res = await fetch("/api/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: url, apiKey: key || undefined }),
+    });
+    const data = (await res.json().catch(() => null)) as { models?: string[] } | null;
+    return { ok: res.ok, models: data?.models ?? [] };
+  }, []);
+
   // Fetch the model list whenever the base URL or the API key change — a
   // server that wants a key answers /v1/models 401 without one, so the
   // listing has to be re-paid after the key is entered.
@@ -733,14 +749,9 @@ export default function Chat() {
     let cancelled = false;
     setModels([]);
 
-    fetch("/api/models", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl, apiKey: apiKey || undefined }),
-    })
-      .then(async (res) => {
-        const data = (await res.json()) as { models: string[] };
-        if (!cancelled) setModels(data.models);
+    fetchModels(baseUrl, apiKey)
+      .then(({ models: listed }) => {
+        if (!cancelled) setModels(listed);
       })
       .catch(() => {
         if (!cancelled) setModels([]);
@@ -749,7 +760,7 @@ export default function Chat() {
     return () => {
       cancelled = true;
     };
-  }, [baseUrl, apiKey]);
+  }, [baseUrl, apiKey, fetchModels]);
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
   const messages = activeChat?.messages ?? noMessages;
@@ -895,18 +906,20 @@ export default function Chat() {
   const handleTest = useCallback(async () => {
     setTesting(true);
     try {
-      const res = await fetch("/api/models", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseUrl, apiKey: apiKey || undefined }),
-      });
-      setConnected(res.ok ? "ok" : "err");
+      const { ok, models: listed } = await fetchModels(baseUrl, apiKey);
+      setConnected(ok ? "ok" : "err");
+      // A successful Test hands the dropdown the list the server just gave —
+      // the same fetchModels path the URL-change effect uses, so pressing Test
+      // also repairs a dropdown left empty by a failed or transient listing
+      // fetch. A failed Test leaves the list alone: the connection is broken,
+      // and wiping it would only lose the last good one.
+      if (ok) setModels(listed);
     } catch {
       setConnected("err");
     } finally {
       setTesting(false);
     }
-  }, [baseUrl, apiKey]);
+  }, [baseUrl, apiKey, fetchModels]);
 
   const handleNewChat = useCallback(() => {
     setActiveChatId(null);

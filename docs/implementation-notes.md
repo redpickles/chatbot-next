@@ -585,3 +585,17 @@ change until data is lost. Each expands in the section named after it.
   editing is whole-connection only, so a stray keystroke in one field cannot overwrite that server until you click Save.
 - The active connection's real key is editable in the field; the LIST rows only ever show a key through `maskKey` in
   `SettingsModal`, so several servers' keys can sit on screen at once without pasting any of them back out.
+- TEST AND THE MODEL DROPDOWN SHARE ONE CODE PATH: `fetchModels(baseUrl, apiKey)` in Chat.tsx is the only caller of
+  `POST /api/models` — the `[baseUrl, apiKey]` listing effect AND `handleTest` both go through it (same pattern as the
+  `llm-connection-manager` plugin), so they can never disagree about what the server offers. A successful Test therefore
+  REFILLS the dropdown (`if (ok) setModels(listed)` — the reconciliation effect then lands `models[0]`), which also
+  repairs a dropdown left empty by a transient listing failure; a failed Test leaves the list alone (wiping it on a
+  broken connection only loses the last good one). `fetchModels` must be declared ABOVE the listing effect — the dep
+  array is evaluated during render, before a later `const` exists (TDZ).
+- `/api/models` PARSING IS DELIBERATELY LENIENT (the "● Connected but no model id" trap): the route only trusts
+  `res.ok`-worthy 2xx bodies shaped `{data: [{id}]}`, so a reachable server answering anything else (Ollama-native
+  `{models: [{name}]}`, `{models: ["id"]}`, a bare array, or 200 HTML that fails `res.json()`) used to yield a silent
+  empty list — Test said Connected, the dropdown stayed empty, nothing said why. `extractModels` now accepts all of
+  those shapes (`id` then `name` from objects, plain strings, dedupe + sort). When a server STILL lists nothing, the
+  Settings status says "● Connected — the server listed no models" instead of a bare "● Connected", so the empty
+  dropdown is never a silent failure.

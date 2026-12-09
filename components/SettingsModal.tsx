@@ -263,7 +263,12 @@ export default function SettingsModal({
 
           <div className={statusClass} data-connected={connected}>
             {connected === "ok"
-              ? "● Connected"
+              ? // A reachable server that listed no models must SAY so: a plain
+                // "● Connected" over an empty dropdown is the silent trap —
+                // the user cannot tell "server gave nothing" from "listing broke".
+                models.length === 0
+                ? "● Connected — the server listed no models"
+                : "● Connected"
               : connected === "err"
                 ? "○ Could not connect"
                 : "Set a URL and test."}

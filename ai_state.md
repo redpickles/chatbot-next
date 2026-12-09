@@ -9,7 +9,7 @@ Chatbot Next — Next.js 15 / React 19 chat UI for any local OpenAI-compatible L
 - Chat.tsx globals mirror localStorage; `baseUrl`/`apiKey` are the **active** `Connection`'s (each Connection owns its `apiKey`), and mirroring that pair is what keeps proxy / `runStream` / Test connection / model load unchanged.
 
 ## Status & Constraints
-- UNCOMMITTED (user commits): the whole `plugins/` folder (my two port folders; note it also holds the user's own `README.txt` and `llm-connection-manager-backup.7z` — leave those alone) + this file + new sections in `docs/implementation-notes.md`, `docs/testing.md`, `docs/polystrata-mcp.md`. HEAD `fc88fea`.
+- UNCOMMITTED (user commits): the "Connected but no model id" fix — `app/api/models/route.ts`, `components/Chat.tsx`, `components/SettingsModal.tsx` + README + impl notes + this file. HEAD `0cfc995` — the plugins folder (incl. the user's `README.txt` and `llm-connection-manager-backup.7z`) is committed there; leave those alone.
 - Connections (0.1.3.0) still **never hand-clicked live**.
 - Version lives ONLY in `lib/version.ts`; bump for real releases, never routine fixes.
 - NEVER commit/stage/amend — the user commits; I suggest plain-text commit messages only.
@@ -26,13 +26,15 @@ are chosen by probing `GET {base}/mcp`; save posts only dirty parent-group ids; 
 global choice reconciled to `models[0]`; sanitize BEFORE katex is the XSS contract.
 
 ## Current work: standalone plugins
-`plugins/` holds two ports of the Settings → LLM Connection panel, independent of the Next build and of `lib/llm.ts` (change the app there; these only when porting). Each folder is self-documenting — read its `.md` (same name as the code) for API, attributes, storage schema, proxy contract and test recipe; nothing is repeated here.
+`plugins/` holds two ports of the Settings → LLM Connection panel, independent of the Next build and of `lib/llm.ts` (change the app there; these only when porting). Each folder is self-documenting — read its `.md` (same name as the code) for API, attributes, storage schema, proxy contract and test recipe.
 - `llm-connection-manager/`: dependency-free custom element `<llm-connection-manager>` (shadow DOM, own localStorage under prefix `chatbox`); needs a proxy or CORS-open server to list models.
 - `llm-connection-manager-python/`: stdlib-only `LlmConnectionManager` core + optional tkinter `ConnectionPanel` + CLI demo (`LLM_CM_HEADLESS=1`). Same schema — camelCase JSON in one prefixed bucket file, so both read the same config; direct fetch, since Python has no CORS.
 - **Keep them in sync.** Driving two fake servers with *different* model lists through the same scenario catches drift; it found this session's Python bug — the core never reloaded models on add/save/switch/delete, leaving a stale dropdown (now `auto_refresh_models`, plus `auto_refresh_threaded`, which the panel enables and self-loads on build). The JS bug was the `<datalist>` being built but never appended: no suggestions, no console error — only a browser sees it.
 - Both verified against Unsloth Studio `http://10.0.0.35:8888` (direct, proxy, persistence, GUI, real chat completion). Its key is required (no/bad key → 401 → both report unreachable). Gotcha: it lists downloaded-but-unloaded models and 404s on chat for them ("Switch model by request" off) — a model list is not a list of chatable models.
 
 ## Session delta
+Uncommitted now: the "Test connects but no model id" fix. Root cause: `/api/models` parsed ONLY the OpenAI `{data:[{id}]}` shape — any other 2xx body silently became an empty list — and Test never refilled the dropdown. Fix: lenient `extractModels` (`data`/`models`/bare arrays, `id` then `name`, dedupe+sort); ONE shared `fetchModels` behind both the listing effect and `handleTest` (success refills the dropdown, failure leaves it alone); the status says "● Connected — the server listed no models" when the list is empty. Verified: harness through the LIVE dev server, 8 shapes pass; tsc clean except 3 PRE-EXISTING plugin-example errors. Strata server (RYZEN5800X) offline — never hand-clicked. Invariant: impl notes → "Saved connections".
+
 Committed earlier: web search `e32320a` (v0.1.6.0, `docs/polystrata-mcp.md`) — live-verified through `/api/chat`, never hand-clicked in the UI. Racing all search-knob variants was REJECTED: the no-search variant answers first and silently disables search (`8146518`). Model-name footnote `fc88fea` (v0.1.6.1). tok/s readout traps: impl notes "Streaming speed readout".
 
 ## Tests
