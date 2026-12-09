@@ -105,3 +105,14 @@ Known rough edges, not bugs: the DuckDuckGo server's `fetch_content` sometimes r
 `Showing characters 0-0 of 0 total` (a scrape that came back empty); the model then searches again,
 which costs a round. `max_rounds` is the server's, and a turn that exhausts it answers from what it
 has.
+
+## Picking a model that actually calls tools
+
+- A model whose chat template emits `<tool_call>` XML (Qwen3.5 base, Mistral Small 3.2) writes the
+  call as raw text instead of using native tool calls, so the server's loop never sees it and the
+  answer comes back containing markup. Use an `instructions` variant instead
+  (`Unsloth/Qwen3.5-35B-A3B`).
+- Tool JSON can be truncated mid-array at the default output limit. `extra_body`'s string
+  `max_tokens` is IGNORED — raise it through `params.max_tokens`.
+- Keep `"thinking": false`. With thinking on, the first streamed line is swallowed and the tool
+  round looks like a stall.

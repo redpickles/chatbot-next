@@ -3,6 +3,54 @@
 Deeper than the code comments; each item names the file it governs. Read alongside
 `docs/testing.md`, which covers mocks and browser harnesses.
 
+## Cross-cutting invariants (check before editing)
+
+The couplings that fail SILENTLY — no build error, no console error, often no visible
+change until data is lost. Each expands in the section named after it.
+
+- Themes are CSS custom properties ONLY — never theme-aware rules. Vars are written on the
+  root from an effect, and only via `el.style.setProperty` (React's `style` object cannot set
+  custom properties). `globals.css`'s `:root` is the "next" scheme verbatim.
+- `useEffect`s in `SettingsModal.tsx` sit ABOVE its early `return null`, or hook counts differ
+  between renders → Next's "Application error" blank page.
+- Menu geometry stays in step: the 226px `.context-menu` width must match `ContextMenu.tsx`'s
+  `100vw - 234px` / `100vh - 356px` clamps. Change the width, change BOTH.
+- Route markers `\0` (reasoning) and `\u0001` (search evidence) are raw bytes, stripped with
+  `replaceAll`. They must never appear in model text or leak to the UI.
+- An EMPTY streamed turn is recovered, never rendered blank: a chat template may advertise a
+  tool the server cannot run (Gemma's still advertises `google_search:search`), so a
+  current-facts question can stop at `finish_reason: "tool_calls"` with zero content.
+  `route.ts`'s `pump` counts `textChars` and replays the request ONCE toolless; NEVER memoize
+  per (url, model) — the replay must actually re-hit the server.
+- Web search has TWO dialects, and sending the wrong one fails SILENTLY (200, an answer from
+  model memory, no search chip): PolyStrata wants ONLY top-level `strata_mcp: true`,
+  llama-server/Unsloth Studio want ONLY `enable_tools`/`enabled_tools`/`permission_mode`.
+  `route.ts` chooses by probing `GET {base}/mcp` — a `servers` array is a PolyStrata-only
+  fingerprint. Never send both.
+- Bubble footnotes (`.searched` / `.stopped` / `.speed`) are metadata, not answer text: Copy and
+  dive read the `.markdown` child, and CSS sets `user-select: none` so they cannot be selected
+  into a copy.
+- Chats-save POSTs ONLY dirty parent-group ids plus deleted ids, marked at every mutation site.
+  A DIVE marks its PARENT; loading marks nothing; an unmarked change is silently lost on reload.
+  It bails on `!loaded || isStreaming`, so there is exactly ONE POST per reply (Stop included);
+  `pagehide` flushes anything pending.
+- `trimForWire` copies before dropping, because its elements ARE the persisted `chats` objects —
+  mutating them corrupts the save. It stays client-side so the route's `sentTextChars`
+  calibration keeps matching what the server receives.
+- `system` role is also the app's error channel (`⚠ …` renders as `.msg.error`); a first message
+  or an attachment's name titles a chat, cut at 40 characters.
+- `model` is ONE global choice, so switching servers (or a server that swaps which model is
+  loaded) can leave it naming an id the active server never serves. The reconcile effect in
+  `Chat.tsx` (after `handleModelChange`) jumps to `models[0]`, and MUST short-circuit when the
+  list is empty. The top bar model rides in `.conn-chip`; never reuse `.status` (Settings owns it).
+- Math: sanitizing BEFORE katex IS the safety contract. Only `$` / `$$` delimiters are recognised,
+  so a paired `$` in prose silently becomes rendered math. KaTeX assets live at `public/katex/`
+  and are LINKED from `layout.tsx`, never `@import`ed (the url() base rule). `layout.tsx` keeps
+  EXACTLY ONE `export default`.
+- `lib/llm.ts` is the OpenAI client (SSE, jittered-backoff retry, context-window overflow retry:
+  compress history, then trim image parts, `max_tokens` floor 16). A reasoning model can stream
+  only `reasoning_content`; the reply renders empty unless the caller falls back to it.
+
 ## Version (`lib/version.ts`, `components/Chat.tsx`, `package.json`)
 
 - The version literal lives in exactly one place: `lib/version.ts` exports `appVersion`. `components/Chat.tsx` imports it (`import { appVersion } from "@/lib/version"`) and renders it in the top bar. Nothing else in the tree states a version — not the README, not `ai_state.md`, not any UI string.

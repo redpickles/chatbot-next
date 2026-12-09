@@ -148,3 +148,29 @@ top-level `await`.
 - Kill a mock after use: `netstat -ano | Select-String ":4143 " | Select-String LISTENING` →
   `taskkill` that PID. A bare `Select-String ':4143 '` also matches header rows whose last column
   is 0, which `taskkill` refuses.
+
+## Verifying without a test framework
+
+There is no test framework, no test script and no test file — `package.json` runs only
+dev/start/build/lint, and `npm run lint` itself fails here on a broken `.next/server` cache.
+So verification is `npx tsc --noEmit` for the app plus throwaway scripts under
+`C:\Users\hanze\AppData\Local\Temp\opencode`. Rebuild a harness from the "Verifying it works"
+section of whatever you changed; nothing in the repo carries them.
+
+- Node harness for `@/`-aliased modules: stub them by pre-populating the module cache. An ESM
+  resolve hook cannot rewrite the bare `@/lib/...` specifier, so don't fight that. Fake the
+  browser with `globalThis.fetch`, `globalThis.localStorage` and a minimal `HTMLElement`.
+- `plugins/llm-connection-manager` (JS): give the shim's `appendChild` a parent pointer, then
+  assert every control the code updates is reachable from the shadow root. A node that is built
+  but never appended renders nothing and logs nothing — that is exactly how the `<datalist>`
+  bug survived every logic test. Only a real browser proves CORS and rendering: serve the element
+  beside a `/api/llm/models` proxy, click *Test connection*, add a dead profile and switch back,
+  and confirm the suggestion list exists with `allow-custom-model`.
+- `plugins/llm-connection-manager-python`: `python -m py_compile`, the built-in
+  `LLM_CM_HEADLESS=1 python llm_connection_manager.py` demo, then a suite on a `DictStore` with
+  an injected `send=` stub (no network, no display). Build the `ConnectionPanel` on a hidden
+  `Tk()` root and pump its `after()` queue to cover the GUI without showing a window.
+- Cross-port parity: drive both ports through the same add/save/switch/delete scenario against
+  two fake servers that serve **different** model lists, and require identical `{models, model}`
+  after every step. A port that forgets to reload on switch diverges immediately — that check is
+  what found the Python port's stale dropdown.
