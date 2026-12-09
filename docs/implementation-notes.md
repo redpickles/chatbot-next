@@ -599,3 +599,6 @@ change until data is lost. Each expands in the section named after it.
   those shapes (`id` then `name` from objects, plain strings, dedupe + sort). When a server STILL lists nothing, the
   Settings status says "● Connected — the server listed no models" instead of a bare "● Connected", so the empty
   dropdown is never a silent failure.
+- Both standalone plugin ports mirror all of this: `extractModels` (JS) / `_extract_models` (Python) do the same
+  lenient parse, a successful Test refills the dropdown on both ports (token-guarded against a late refresh), a
+  failed Test leaves the list alone, and any 2xx — even non-JSON — counts as connected with an empty list.

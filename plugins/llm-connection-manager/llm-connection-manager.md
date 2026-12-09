@@ -66,9 +66,12 @@ If your LLM server already answers cross-origin requests (CORS open — e.g.
   single *"Type a model id"* placeholder (exactly like the source app). Setting
   `allow-custom-model` turns it into an editable combo box (free-typed id with the
   server's list as autocomplete suggestions).
-- **Test connection** — pings the active server and shows
-  `● Connected` / `○ Could not connect` / `Set a URL and test.` It does **not**
-  switch or rewrite anything.
+- **Test connection** — pings the active server through the same fetch the
+  dropdown uses and shows `● Connected` / `○ Could not connect` /
+  `Set a URL and test.` A server that answers but listed no models says so
+  explicitly: `● Connected — the server listed no models`. On success the
+  returned models refill the dropdown; on failure the list is left alone. It does
+  **not** switch or rewrite anything.
 - **Currently connected model** — `show-model` renders the readout
   (`Connected: <id>` / `Not connected`). Programmatically, `getModel()` always
   returns the id.
@@ -273,7 +276,11 @@ plugin should preserve them:
 - **Direct vs. proxy transport.** One method, `_fetchModelsResult`, serves both the
   dropdown and Test connection, so they can never disagree about "can I reach this
   server". Proxy mode POSTs `{ baseUrl, apiKey }`; direct mode hits
-  `…/v1/models` with a `Bearer` header only when a key exists.
+  `…/v1/models` with a `Bearer` header only when a key exists. Any 2xx answer
+  counts as "connected" — even one whose body can't be parsed — and the model
+  list is extracted leniently (`extractModels`: OpenAI's `{data:[{id}]}`,
+  Ollama's `{models:[{name}]}`, `{models:["id"]}`, bare arrays of strings or
+  objects), so a reachable server never silently yields an empty list.
 - **Shadow DOM isolation.** Styles can't leak in or out; the element is safe next
   to arbitrary host CSS. Only the documented custom properties and the single
   CustomEvent are the boundary.

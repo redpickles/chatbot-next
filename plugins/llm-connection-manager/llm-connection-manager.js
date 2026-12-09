@@ -44,6 +44,35 @@
     return `${base}/v1/models`;
   }
 
+  // Pull model ids out of whatever shape the server answered with (mirrors the
+  // source app's /api/models extractModels). OpenAI's `{data: [{id}]}` is the
+  // contract, but local servers drift: Ollama's native API answers
+  // `{models: [{name}]}`, some custom builds answer `{models: ["id"]}` or a
+  // bare array. Take `id` (then `name`) from objects, accept plain strings,
+  // dedupe and sort — a listing that silently yields NOTHING for a reachable
+  // server is the "connected but no model id" trap, so be generous here.
+  function extractModels(data) {
+    let entries = [];
+    if (Array.isArray(data)) {
+      entries = data;
+    } else if (data && typeof data === "object") {
+      if (Array.isArray(data.data)) entries = data.data;
+      else if (Array.isArray(data.models)) entries = data.models;
+    }
+
+    const ids = [];
+    for (const entry of entries) {
+      if (typeof entry === "string") {
+        if (entry) ids.push(entry);
+      } else if (entry && typeof entry === "object") {
+        if (typeof entry.id === "string" && entry.id) ids.push(entry.id);
+        else if (typeof entry.name === "string" && entry.name) ids.push(entry.name);
+      }
+    }
+
+    return [...new Set(ids)].sort();
+  }
+
   // Short human label for a connection seeded from a bare URL: its host, so
   // "http://10.0.0.5:11434" becomes "10.0.0.5" and localhost stays "localhost".
   function nameForUrl(url) {
@@ -448,11 +477,8 @@
             body: JSON.stringify({ baseUrl, apiKey: apiKey || undefined }),
           });
           if (!res.ok) return { ok: false, models: [] };
-          const data = await res.json();
-          const models = Array.isArray(data.models)
-            ? data.models.filter((m) => typeof m === "string" && m).sort()
-            : [];
-          return { ok: true, models };
+          const data = await res.json().catch(() => null);
+          return { ok: true, models: extractModels(data) };
         } catch {
           return { ok: false, models: [] };
         }
@@ -461,17 +487,17 @@
       // Direct mode: no proxy configured, so hit the server itself. Works when
       // the server sends CORS headers (Ollama with OLLAMA_ORIGINS=*, LM Studio,
       // etc.) or when the page runs in a context that doesn't enforce them.
+      // Any 2xx counts as "connected" — even a body we can't parse — because
+      // an unreachable server and a reachable one that lists nothing are
+      // different states (mirrors the source app: res.ok decides, extractModels
+      // decides the list).
       try {
         const res = await fetch(modelsUrl(baseUrl), {
           headers: { ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
         });
         if (!res.ok) return { ok: false, models: [] };
-        const data = await res.json();
-        const models = (data.data ?? [])
-          .map((m) => m.id)
-          .filter(Boolean)
-          .sort();
-        return { ok: true, models };
+        const data = await res.json().catch(() => null);
+        return { ok: true, models: extractModels(data) };
       } catch {
         return { ok: false, models: [] };
       }
@@ -636,8 +662,10 @@
     }
 
     /**
-     * Test-connection button. Repoints nothing; just pings the active server and
-     * shows the ok/err status, exactly like the source app.
+     * Test-connection button. Pings the active server through the same
+     * _fetchModelsResult the model list uses, so the two can never disagree.
+     * On success the returned models refill the dropdown (mirrors the source
+     * app's handleTest); on failure the current list is left alone.
      * @returns {Promise<boolean>} true when the server answered.
      */
     async testConnection() {
@@ -646,8 +674,19 @@
       let ok = false;
       try {
         const { baseUrl, apiKey } = this._activePair();
-        ({ ok } = await this._fetchModelsResult(baseUrl, apiKey));
+        const { ok: answered, models } = await this._fetchModelsResult(baseUrl, apiKey);
+        ok = answered;
         this._connected = ok ? "ok" : "err";
+        if (ok) {
+          // Bump the load token so an in-flight _loadModels can't overwrite
+          // this fresher result, then adopt the models exactly like _loadModels
+          // does once its fetch lands.
+          this._modelLoadToken++;
+          this._models = models;
+          this._updateModelSelect();
+          this._reconcileModel();
+          this._emit("models", { models: this._models, model: this._model });
+        }
       } catch {
         this._connected = "err";
       } finally {
@@ -948,7 +987,12 @@
       r.status.dataset.connected = this._connected ?? "";
       r.status.textContent =
         this._connected === "ok"
-          ? "\u25cf Connected"
+          ? // A reachable server that listed no models must SAY so: a plain
+            // "● Connected" over an empty dropdown is the silent trap — the user
+            // cannot tell "server gave nothing" from "listing broke".
+            this._models.length === 0
+            ? "\u25cf Connected \u2014 the server listed no models"
+            : "\u25cf Connected"
           : this._connected === "err"
             ? "\u25cb Could not connect"
             : "Set a URL and test.";

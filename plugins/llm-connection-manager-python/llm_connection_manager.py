@@ -55,6 +55,40 @@ def models_url(base_url: str) -> str:
     return f"{base}/v1/models"
 
 
+def _extract_models(data) -> List[str]:
+    """
+    Pull model ids out of whatever shape the server answered with (mirror of
+    the source app's /api/models extractModels and the JS plugin's version).
+    OpenAI's `{data: [{id}]}` is the contract, but local servers drift: Ollama's
+    native API answers `{models: [{name}]}`, some custom builds answer
+    `{models: ["id"]}` or a bare array. Take `id` (then `name`) from objects,
+    accept plain strings, dedupe and sort — a listing that silently yields
+    NOTHING for a reachable server is the "connected but no model id" trap,
+    so be generous here. `data` may be None (2xx with a non-JSON body).
+    """
+    entries: List = []
+    if isinstance(data, list):
+        entries = data
+    elif isinstance(data, dict):
+        if isinstance(data.get("data"), list):
+            entries = data["data"]
+        elif isinstance(data.get("models"), list):
+            entries = data["models"]
+
+    ids: List[str] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            if entry:
+                ids.append(entry)
+        elif isinstance(entry, dict):
+            if isinstance(entry.get("id"), str) and entry.get("id"):
+                ids.append(entry["id"])
+            elif isinstance(entry.get("name"), str) and entry.get("name"):
+                ids.append(entry["name"])
+
+    return sorted(set(ids))
+
+
 def chat_url(base_url: str) -> str:
     """Build the /chat/completions endpoint (same URL rule)."""
     base = base_url.strip().rstrip("/")
@@ -387,28 +421,22 @@ class LlmConnectionManager:
                 body,
                 self._timeout,
             )
-            if not ok or not isinstance(data, dict):
+            # Any 2xx counts as "connected" — even a body we can't parse —
+            # because an unreachable server and a reachable one that lists
+            # nothing are different states (mirrors the source app: the HTTP
+            # status decides ok, _extract_models decides the list).
+            if not ok:
                 return (False, [])
-            models = data.get("models")
-            models = (
-                sorted(m for m in models if isinstance(m, str) and m)
-                if isinstance(models, list)
-                else []
-            )
-            return (True, models)
+            return (True, _extract_models(data))
 
         # Direct mode (the Python default — no CORS restriction in Python).
         headers = {}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         ok, data = self._send("GET", models_url(base_url), headers, None, self._timeout)
-        if not ok or not isinstance(data, dict):
+        if not ok:
             return (False, [])
-        entries = data.get("data") or []
-        models = sorted(
-            e.get("id") for e in entries if isinstance(e, dict) and e.get("id")
-        )
-        return (True, models)
+        return (True, _extract_models(data))
 
     def refresh_models(self, threaded: bool = False) -> List[str]:
         """
@@ -537,12 +565,25 @@ class LlmConnectionManager:
         self._emit("connections", activeConnection=active.to_dict() if active else None)
 
     def test_connection(self) -> bool:
-        """Ping the active server and set the connected status. Repoints nothing."""
+        """
+        Ping the active server through the same _fetch_models_result the model
+        list uses, so the two can never disagree. On success the returned models
+        refill the dropdown (mirrors the source app's handleTest); on failure
+        the current list is left alone.
+        """
         self._testing = True
         ok = False
         try:
-            ok, _ = self._fetch_models_result(*self._active_pair())
+            ok, models = self._fetch_models_result(*self._active_pair())
             self._connected = "ok" if ok else "err"
+            if ok:
+                # Bump the load token so an in-flight threaded refresh can't
+                # overwrite this fresher result, then adopt the models exactly
+                # like refresh_models does once its fetch lands.
+                self._load_token = self._load_token + 1
+                self._models = models
+                self._reconcile_model()
+                self._emit("models", models=self._models, model=self._model)
         except Exception:
             self._connected = "err"
         finally:
@@ -811,7 +852,18 @@ class ConnectionPanel:
         else:
             self._test_btn.config(text="Test connection", state="normal")
         if conn == "ok":
-            self._status.config(text="\u25cf Connected", fg="#37c57d")
+            # A reachable server that listed no models must SAY so: a plain
+            # "● Connected" over an empty dropdown is the silent trap — the
+            # user cannot tell "server gave nothing" from "listing broke".
+            listed = bool(self.mgr.get_state().get("models"))
+            self._status.config(
+                text=(
+                    "\u25cf Connected \u2014 the server listed no models"
+                    if not listed
+                    else "\u25cf Connected"
+                ),
+                fg="#37c57d",
+            )
         elif conn == "err":
             self._status.config(text="\u25cb Could not connect", fg="#ff6b6b")
         else:
