@@ -27,7 +27,7 @@
  * script (it also publishes `globalThis.LlmConnectionManager` so a harness can
  * read saved config without ever mounting the element).
  *
- * @version 0.1.0.0   See llm-connection-manager.md for full documentation.
+ * @version 0.1.0.0   See README.md for full documentation.
  */
 
 (function () {

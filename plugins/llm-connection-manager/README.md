@@ -13,7 +13,7 @@ Version **0.1.0.0**. Files:
 | File | What it is |
 | --- | --- |
 | `llm-connection-manager.js` | The plugin (one custom element, no dependencies). |
-| `llm-connection-manager.md` | This documentation. |
+| `README.md` | This documentation. |
 | `demo.html` | Standalone page — open it in a browser to try the element. |
 | `examples/proxy.route.nextjs.ts` | Drop-in proxy for a Next.js App Router app. |
 | `examples/proxy.express.mjs` | Drop-in proxy for a plain Node/Express app. |

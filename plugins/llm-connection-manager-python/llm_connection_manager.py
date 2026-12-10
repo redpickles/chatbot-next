@@ -27,7 +27,7 @@ The UI is optional and framework-neutral: `LlmConnectionManager` is pure logic;
 `ConnectionPanel` is an optional tkinter widget that binds to it. Everything
 persists to a small JSON file (or any `DictStore` you pass in).
 
-@version 0.1.0.0   See llm_connection_manager.md for full documentation.
+@version 0.1.0.1   See README.md for full documentation.
 """
 
 from __future__ import annotations
@@ -627,6 +627,37 @@ class LlmConnectionManager:
             "activeConnection": active.to_dict() if active else None,
             "model": store.get(f"{prefix}.model"),
         }
+
+    @staticmethod
+    def read_connections(
+        store: Optional[DictStore] = None, prefix: str = DEFAULT_PREFIX
+    ) -> List[Connection]:
+        """
+        Read the saved connection profiles WITHOUT building a live manager (e.g.
+        a chat component that only needs the profile list). Mirrors the browser
+        plugin's LlmConnectionManager.readConnections(prefix): reads only the
+        `<prefix>.connections` key (no legacy seeding), drops entries without a
+        string `id`/`baseUrl`, and repairs a missing name/key. Absent or corrupt
+        data returns []. Pass a custom `store`/`prefix` to isolate several apps.
+        """
+        if store is None:
+            store = JsonStore()
+        p = prefix or DEFAULT_PREFIX
+        raw = store.get(f"{p}.connections")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except Exception:
+                return []
+        if not isinstance(raw, list):
+            return []
+        conns: List[Connection] = []
+        for c in raw:
+            if isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(
+                c.get("baseUrl"), str
+            ):
+                conns.append(Connection.from_dict(c))
+        return conns
 
 
 # ---- Optional tkinter panel ------------------------------------------------

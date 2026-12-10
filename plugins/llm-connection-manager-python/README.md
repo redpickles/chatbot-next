@@ -12,12 +12,12 @@ Unlike the browser plugin it is **framework-neutral**: `LlmConnectionManager` is
 pure logic you can drop into any Python app, and `ConnectionPanel` is an *optional*
 **tkinter** widget that binds to it. A headless/CLI path works with no display.
 
-Version **0.1.0.0**. Files:
+Version **0.1.0.1**. Files:
 
 | File | What it is |
 | --- | --- |
 | `llm_connection_manager.py` | The plugin (core + optional tkinter panel + CLI demo). |
-| `llm_connection_manager.md` | This documentation. |
+| `README.md` | This documentation. |
 | `examples/basic_usage.py` | Headless integration: manage connections, read the active one. |
 | `examples/gui_app.py` | Minimal tkinter app using `ConnectionPanel`. |
 | `examples/proxy_stdlib.py` | Optional models-proxy (stdlib `http.server`) for a browser front-end. |
@@ -157,6 +157,8 @@ Read saved config without building a live manager:
 ```python
 state = LlmConnectionManager.read_state()                       # default store/prefix
 state = LlmConnectionManager.read_state(store=my_store, prefix="app2")
+conns = LlmConnectionManager.read_connections()                 # Connection[] (no active/model)
+conns = LlmConnectionManager.read_connections(prefix="app2")    # custom prefix
 ```
 
 ---
