@@ -15,6 +15,17 @@ if not errorlevel 1 (
   exit /b 1
 )
 
+:: First run: install dependencies if node_modules is missing.
+if not exist "node_modules" (
+  echo node_modules not found - running npm install first...
+  call npm install
+  if errorlevel 1 (
+    echo npm install failed - aborting.
+    pause
+    exit /b 1
+  )
+)
+
 echo ============================================
 echo   Chatbot Next - server on :3001
 echo   The server runs in THIS window.

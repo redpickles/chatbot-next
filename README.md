@@ -82,7 +82,9 @@ The app runs on <http://localhost:3001>.
 
 ### One-click launch (Windows)
 
-Double-click `chatbot_next.bat`. The dev server runs **in that window** — it is the
+Double-click `chatbot_next.bat`. On the first run (when `node_modules` is
+missing) it runs `npm install` automatically before starting. The dev server
+runs **in that window** — it is the
 server console: keep it open while you use the app, and to stop the server
 close the window (or press Ctrl+C in it). About 10 seconds after the
 double-click the browser opens <http://localhost:3001> automatically; refresh
