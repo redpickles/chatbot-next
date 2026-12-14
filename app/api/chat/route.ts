@@ -173,13 +173,13 @@ const searchRejected = new Set<string>();
 // A second search dialect exists, and neither dialect's fields do anything on
 // the other's server: PolyStrata (a llama.cpp host with a tool loop of its own)
 // wants a top-level `strata_mcp: true` and runs whatever MCP servers its
-// config names — on the user's box, the DuckDuckGo search server — resuming
+// config names — on the user's box, the search MCP server — resuming
 // generation with the results already in context. Measured on that server: it
 // takes the Studio fields with a 200 and IGNORES them, so a reply there would
 // read as a plain-memory answer while the user waits for a search that never
 // ran; the fields therefore go to exactly one dialect, never both. `GET
 // {base}/mcp` answers on no other host, so it is both the fingerprint and the
-// source of the real tool names (`duckduckgo__search`) the note above quotes.
+// source of the real tool names (e.g. `tavily__tavily_search`) the note quotes.
 // Probed once per (base URL, key) while the globe is on; a probe that does not
 // answer is simply "not PolyStrata", and the Studio path continues untouched.
 // A NO answer is re-probed after a minute — the only way to attach an MCP
@@ -291,7 +291,7 @@ export async function POST(request: Request) {
   // When the server told us its real tool names (PolyStrata's GET /mcp), the
   // note QUOTES them: that server merges each MCP tool into the prompt as
   // `<serverName>__<toolName>`, and the served template still advertises its
-  // own dead `google_search:search` besides, so naming `duckduckgo__search` is
+  // own dead `google_search:search` besides, so naming the served tools is
   // what stops the model calling a tool nothing here can run.
   const searchNote = (tools?: string[]) => {
     const nameRule = tools?.length
