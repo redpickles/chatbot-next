@@ -12,6 +12,7 @@ Chatbot Next — Next.js 15 / React 19 chat UI for any local OpenAI-compatible L
 - HEAD `20fabe4`, tree clean. Leave the user's committed `README.txt` and `llm-connection-manager-backup.7z` in `plugins/` alone.
 - Connections (0.1.3.0) still **never hand-clicked live**.
 - Version lives ONLY in `lib/version.ts`; bump for real releases, never routine fixes.
+- Launcher `chatbot_next.bat` is single-instance: node.exe already listening on :3001 → opens the browser and exits (switches to the running app); a foreign port holder still fails loudly with its PID; free port → normal start.
 - NEVER commit/stage/amend — the user commits; I suggest plain-text commit messages only.
 - Never `npm run build` while the user's `next dev` owns :3001 — both read `.next`, and rebuilding 500s its pages and drops CSS.
 

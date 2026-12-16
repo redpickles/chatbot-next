@@ -1,15 +1,27 @@
 @echo off
-setlocal
+setlocal enabledelayedexpansion
 cd /d "%~dp0"
 title Chatbot Next - server on :3001
 
-:: A leftover server holding :3001 used to be invisible (its window was
-:: minimized and closed on port conflict). Fail loudly instead.
-netstat -ano | findstr ":3001 " | findstr LISTENING >nul
-if not errorlevel 1 (
-  echo Port 3001 is already in use - a Chatbot Next server is still running.
-  echo PID ^<pid^> is listed below. Stop it first: close its window or run
-  echo taskkill /F /T /PID ^<pid^>
+:: One instance at a time. If a Chatbot Next server is already listening on
+:: :3001, switch to it (open the app in the browser) instead of starting a
+:: second one. A leftover server used to be invisible (its window was
+:: minimized and closed on port conflict), so never start a duplicate.
+set "OWNER_PID="
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":3001 " ^| findstr LISTENING') do set "OWNER_PID=%%p"
+
+if defined OWNER_PID (
+  set "OWNER_NAME="
+  for /f "tokens=1" %%i in ('tasklist /FI "PID eq !OWNER_PID!" /NH /FO TABLE') do set "OWNER_NAME=%%i"
+  if /i "!OWNER_NAME!"=="node.exe" (
+    echo Chatbot Next is already running - switching to it.
+    explorer http://localhost:3001
+    ping -n 3 127.0.0.1 >nul
+    exit /b 0
+  )
+  echo Port 3001 is already in use by another program - not Chatbot Next.
+  echo PID !OWNER_PID! is listed below. Stop it first: close its window or run
+  echo taskkill /F /T /PID !OWNER_PID!
   netstat -ano | findstr ":3001 " | findstr LISTENING
   pause
   exit /b 1

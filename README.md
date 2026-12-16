@@ -88,8 +88,10 @@ runs **in that window** — it is the
 server console: keep it open while you use the app, and to stop the server
 close the window (or press Ctrl+C in it). About 10 seconds after the
 double-click the browser opens <http://localhost:3001> automatically; refresh
-it if the page errors before the server is ready. If an older Chatbot Next
-server still holds port 3001, the window prints its PID and asks you to stop
+it if the page errors before the server is ready. Only one instance runs at a
+time: if a Chatbot Next server is already running, the launcher switches to it
+(opens the app in your browser) instead of starting a second one. If port 3001
+is held by a different program, the window prints its PID and asks you to stop
 it first.
 
 ## Using it
